@@ -1,0 +1,92 @@
+{
+  "name": "chalkflow",
+  "private": true,
+  "version": "0.1.0",
+  "description": "ChalkFlow — Ứng dụng bảng viết kỹ thuật số dạy Toán",
+  "author": "ChalkFlow",
+  "type": "module",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "electron:start": "electron .",
+    "electron:build": "npm run build && electron-builder --win && node -e \"require('node:fs').rmSync('release/win-unpacked',{recursive:true,force:true})\""
+  },
+  "build": {
+    "appId": "com.chalkflow.mathboard",
+    "productName": "ChalkFlow",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "package.json",
+      "!node_modules/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "scripts/tex",
+        "to": "tex"
+      },
+      {
+        "from": "build/icon.ico",
+        "to": "icon.ico"
+      }
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "ChalkFlow",
+      "uninstallDisplayName": "ChalkFlow",
+      "artifactName": "ChalkFlow-Setup-${version}.${ext}"
+    }
+  },
+  "dependencies": {
+    "dejavu-fonts-ttf": "^2.37.3",
+    "dexie": "^4.0.11",
+    "jspdf": "^4.2.1",
+    "jszip": "^3.10.2",
+    "katex": "^0.19.1",
+    "lucide-react": "^0.511.0",
+    "mathjs": "^15.3.0",
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "^6.5.438",
+    "perfect-freehand": "^1.2.2",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "svg2pdf.js": "^2.9.0",
+    "zustand": "^5.0.5"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.7",
+    "@types/katex": "^0.16.8",
+    "@types/react": "^19.1.4",
+    "@types/react-dom": "^19.1.2",
+    "@vitejs/plugin-react": "^4.5.0",
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
+    "tailwindcss": "^4.1.7",
+    "typescript": "~5.8.3",
+    "vite": "^6.3.5",
+    "vite-plugin-pwa": "^1.0.0",
+    "vitest": "^3.1.4"
+  }
+}
