@@ -43,6 +43,15 @@
   cursor: var(--cf-write-cursor, crosshair);
 }
 
+.cf-no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.cf-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
 @keyframes libraryTabEnterDown {
   from {
     opacity: 0;

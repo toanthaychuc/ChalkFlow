@@ -4,12 +4,7 @@ export type PenCursorId =
   | 'arrow-white'
   | 'precision-dot'
   | 'nib-dot'
-  | 'hand-green-pen'
-  | 'hand-ballpoint'
-  | 'hand-pencil'
-  | 'hand-fountain'
-  | 'arrow-nib'
-  | 'magic-pen'
+  | 'none'
   | 'emerald-pen'
   | 'minimal-pen'
   | 'chalk-stick'
@@ -73,53 +68,19 @@ function makeCrystalArrowSvg(
   `);
 }
 
-function makeHandWithPenSvg(options: {
-  id: string;
-  barrelColor: string;
-  barrelDark: string;
-  trimColor: string;
-  nibColor: string;
-  hasCuff: boolean;
-  isBrushNib?: boolean;
-}): string {
-  const { id, barrelColor, barrelDark, trimColor, nibColor, hasCuff, isBrushNib } = options;
-  return wrapSvg(`
-    <defs>
-      <linearGradient id="skin_${id}" x1="12" y1="10" x2="27" y2="27" gradientUnits="userSpaceOnUse">
-        <stop offset="0%" stop-color="#ffd5b8"/>
-        <stop offset="100%" stop-color="#e59b6d"/>
-      </linearGradient>
-      <linearGradient id="pen_${id}" x1="4" y1="4" x2="25" y2="22" gradientUnits="userSpaceOnUse">
-        <stop offset="0%" stop-color="${barrelColor}"/>
-        <stop offset="100%" stop-color="${barrelDark}"/>
-      </linearGradient>
-    </defs>
-    <!-- Pen body angled cleanly from top-left nib (3,3) -->
-    <path d="M3 3L7.4 5.2L24.5 19.4C25.4 20.1 25.4 21.4 24.6 22.1C23.8 22.8 22.6 22.8 21.9 22L5.2 7.4L3 3Z" fill="url(#pen_${id})" stroke="#1e293b" stroke-width="0.9" stroke-linejoin="round"/>
-    <!-- Nib / Tip -->
-    <path d="M3 3L7.5 5.1L5.2 7.5Z" fill="${nibColor}" stroke="#1e293b" stroke-width="0.7" stroke-linejoin="round"/>
-    ${
-      isBrushNib
-        ? `<circle cx="3.3" cy="3.3" r="1.1" fill="#111827"/>`
-        : `<circle cx="3.2" cy="3.2" r="0.8" fill="#111827"/>`
-    }
-    <!-- Gold/metal ring collar -->
-    <path d="M6.8 5.4L8.3 6.7M19.5 15.8L21.1 17.2" stroke="${trimColor}" stroke-width="1.4" stroke-linecap="round"/>
-    <!-- Hand fingers holding the pen -->
-    <path d="M12.5 11.4C14 9.7 16.7 9.9 18.2 11.4L23.5 16.5C25.3 18.3 25.6 21.4 24 23.6L21.5 26.8C19.8 28.4 16.8 28.4 14.9 26.5L11.2 22.8C9.8 21.4 9.7 19.1 11 17.6L12.5 11.4Z" fill="url(#skin_${id})" stroke="#9a5b3c" stroke-width="0.95" stroke-linejoin="round"/>
-    <!-- Thumb & index finger wrapping barrel -->
-    <path d="M10.4 12.1C11.3 10.6 13.4 10.5 14.6 11.8L16.3 13.6C17.1 14.5 16.8 15.9 15.7 16.5L13.1 17.9C11.9 18.5 10.5 17.7 10.2 16.4L9.8 14.1C9.7 13.3 9.9 12.6 10.4 12.1Z" fill="#ffd9be" stroke="#9a5b3c" stroke-width="0.9"/>
-    <path d="M14.3 16.2C15.5 15.6 17 16.3 17.5 17.6C18 18.9 17.1 20.4 15.8 20.8L13.4 21.3" stroke="#b96d49" stroke-width="0.9" stroke-linecap="round"/>
-    ${
-      hasCuff
-        ? `<path d="M19.5 25.2L24.5 21.2L28.8 26.3L23.4 30.2Z" fill="#f8fafc" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round"/>`
-        : ''
-    }
-  `);
-}
-
 export const PEN_CURSOR_PRESETS: PenCursorPreset[] = [
   // 1. Basic & Classic
+  {
+    id: 'none',
+    label: 'Không hiển thị (Tablet)',
+    category: 'basic',
+    hotspotX: 16,
+    hotspotY: 16,
+    svg: wrapSvg(`
+      <circle cx="16" cy="16" r="8" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="2.5 2.5"/>
+      <line x1="10.5" y1="21.5" x2="21.5" y2="10.5" stroke="#64748b" stroke-width="1.6" stroke-linecap="round"/>
+    `),
+  },
   {
     id: 'crosshair',
     label: 'Dấu cộng mảnh',
@@ -176,108 +137,7 @@ export const PEN_CURSOR_PRESETS: PenCursorPreset[] = [
     `),
   },
 
-  // 2. Writing Pens & Hands
-  {
-    id: 'hand-green-pen',
-    label: 'Bàn tay cầm bút',
-    category: 'pens',
-    hotspotX: 3,
-    hotspotY: 3,
-    svg: makeHandWithPenSvg({
-      id: 'hg',
-      barrelColor: '#10b981',
-      barrelDark: '#065f46',
-      trimColor: '#d1fae5',
-      nibColor: '#fde68a',
-      hasCuff: false,
-    }),
-  },
-  {
-    id: 'hand-ballpoint',
-    label: 'Tay cầm bút bi',
-    category: 'pens',
-    hotspotX: 3,
-    hotspotY: 3,
-    svg: makeHandWithPenSvg({
-      id: 'hb',
-      barrelColor: '#059669',
-      barrelDark: '#064e3b',
-      trimColor: '#f59e0b',
-      nibColor: '#fbbf24',
-      hasCuff: true,
-    }),
-  },
-  {
-    id: 'hand-pencil',
-    label: 'Tay cầm bút chì kim',
-    category: 'pens',
-    hotspotX: 3,
-    hotspotY: 3,
-    svg: makeHandWithPenSvg({
-      id: 'hp',
-      barrelColor: '#0d9488',
-      barrelDark: '#134e4a',
-      trimColor: '#fbbf24',
-      nibColor: '#fef3c7',
-      hasCuff: true,
-    }),
-  },
-  {
-    id: 'hand-fountain',
-    label: 'Tay cầm bút lông',
-    category: 'pens',
-    hotspotX: 3,
-    hotspotY: 3,
-    svg: makeHandWithPenSvg({
-      id: 'hf',
-      barrelColor: '#9f1239',
-      barrelDark: '#4c0519',
-      trimColor: '#fbbf24',
-      nibColor: '#fde047',
-      hasCuff: true,
-      isBrushNib: true,
-    }),
-  },
-  {
-    id: 'arrow-nib',
-    label: 'Mũi tên ngòi bút',
-    category: 'pens',
-    hotspotX: 4,
-    hotspotY: 3,
-    svg: wrapSvg(`
-      <defs>
-        <linearGradient id="an_gold" x1="12" y1="14" x2="27" y2="28" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stop-color="#fef08a"/>
-          <stop offset="100%" stop-color="#d97706"/>
-        </linearGradient>
-      </defs>
-      <path d="M4 3L20.5 13.5L14.2 15.8L11.5 21.8L4 3Z" fill="#f8fafc" stroke="#064e3b" stroke-width="1.6" stroke-linejoin="round"/>
-      <rect x="13.5" y="14.5" width="6.5" height="3.8" rx="1" transform="rotate(42 13.5 14.5)" fill="#047857" stroke="#fbbf24" stroke-width="1"/>
-      <path d="M17.8 18.8L25.5 21.2L27.5 27.8L20.9 25.8Z" fill="url(#an_gold)" stroke="#78350f" stroke-width="1.1" stroke-linejoin="round"/>
-      <line x1="22.8" y1="23.4" x2="27.2" y2="27.5" stroke="#78350f" stroke-width="1"/>
-    `),
-  },
-  {
-    id: 'magic-pen',
-    label: 'Bút phép thuật',
-    category: 'pens',
-    hotspotX: 3,
-    hotspotY: 3,
-    svg: wrapSvg(`
-      <defs>
-        <linearGradient id="mp_aura" x1="2" y1="4" x2="28" y2="28" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stop-color="#fde047"/>
-          <stop offset="50%" stop-color="#ec4899"/>
-          <stop offset="100%" stop-color="#38bdf8"/>
-        </linearGradient>
-      </defs>
-      <path d="M5 18C12 10 21 15 26 24C18 27 10 24 5 18Z" stroke="url(#mp_aura)" stroke-width="2" stroke-linecap="round" fill="none"/>
-      <path d="M3 3L9.2 5.4L25.4 20.5C26.5 21.5 26.5 23.2 25.4 24.3L24.5 25.2C23.4 26.3 21.7 26.3 20.6 25.2L5.5 9L3 3Z" fill="#047857" stroke="#fef08a" stroke-width="1.1" stroke-linejoin="round"/>
-      <path d="M3 3L8.8 5.2L5.2 8.8Z" fill="#fde047"/>
-      <path d="M11 4L11.7 6L13.7 6.7L11.7 7.4L11 9.4L10.3 7.4L8.3 6.7L10.3 6Z" fill="#fde047"/>
-      <circle cx="24" cy="11" r="1.4" fill="#38bdf8"/>
-    `),
-  },
+  // 2. Writing Pens & Pencils
   {
     id: 'emerald-pen',
     label: 'Bút ngọc lục bảo',
@@ -506,7 +366,7 @@ export function getPenCursorPreset(id?: PenCursorId | string | null): PenCursorP
   if (id && PRESET_MAP.has(id as PenCursorId)) {
     return PRESET_MAP.get(id as PenCursorId)!;
   }
-  return PEN_CURSOR_PRESETS[0];
+  return PRESET_MAP.get('crosshair') ?? PEN_CURSOR_PRESETS[0];
 }
 
 export function getPenCursorPreviewUri(id?: PenCursorId | string | null): string {
@@ -516,6 +376,9 @@ export function getPenCursorPreviewUri(id?: PenCursorId | string | null): string
 
 export function resolvePenCursorCss(id?: PenCursorId | string | null): string {
   const preset = getPenCursorPreset(id);
+  if (preset.id === 'none') {
+    return 'none';
+  }
   if (preset.id === 'crosshair') {
     return 'crosshair';
   }

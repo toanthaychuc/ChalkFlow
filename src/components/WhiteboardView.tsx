@@ -3,6 +3,7 @@ import { CanvasEngine } from '../core/canvas-engine/CanvasEngine';
 import { HistoryManager } from '../core/history/HistoryManager';
 import { KeyboardManager } from '../core/input-handler/KeyboardManager';
 import { PointerManager } from '../core/input-handler/PointerManager';
+import { translateElement } from '../core/selection/LassoEngine';
 import { resolvePenCursorCss } from '../core/utils/penCursors';
 import { generateId, recomputeElementBBox } from '../core/utils/bbox';
 import {
@@ -14,16 +15,19 @@ import {
 } from '../core/utils/clipboardCopy';
 import { Camera } from '../core/viewport/Camera';
 import {
-  createSheetRecord,
   ensureInitialData,
+  getBoardById,
+  listBoards,
   loadAssetBlob,
   normalizeBoardSheets,
+  renameBoard,
   saveAssetBlob,
   saveBoardState,
   saveSettings,
+  subscribeBoardStorageEvents,
 } from '../storage/db/boardRepository';
 import { db, type SnippetRecord } from '../storage/db/database';
-import { useAppStore } from '../store/useAppStore';
+import { loadSavedOpenBoardIds, useAppStore } from '../store/useAppStore';
 import { exportBoardAsMathboardFile } from '../tools/exporter/MathboardPackager';
 import { exportBoardAsPng, type PngQualityScale } from '../tools/exporter/PngExporter';
 import { exportBoardToSmartPdf } from '../tools/exporter/SmartPdfExporter';
@@ -90,6 +94,8 @@ import {
 import {
   A4_PAGE_HEIGHT,
   A4_PAGE_WIDTH,
+  resolvePageBackground,
+  type PagePaperOverride,
 } from '../types/scene';
 import type { BoardRecord } from '../types/storage';
 import type { ConstructionToolId, ShortcutAction } from '../types/tools';
@@ -106,7 +112,7 @@ import { AnimatedSlidePopover } from './AnimatedSlidePopover';
 import { PenSettingsPopover } from './PenSettingsPopover';
 import { SelectionActionBar } from './SelectionActionBar';
 import { SettingsModal } from './SettingsModal';
-import { SheetTabsBar } from './SheetTabsBar';
+import { NotebookTabsBar } from './NotebookTabsBar';
 
 import type { AppSettingsRecord } from '../types/storage';
 
@@ -380,43 +386,6 @@ export const WhiteboardView: React.FC = () => {
     scheduleBoardSave(next);
   }, [scheduleBoardSave, syncUndoRedo]);
 
-  const handleZoomReset = useCallback(() => {
-    const engine = engineRef.current;
-    if (!engine) return;
-    pointerRef.current?.cancelZoomAnimation();
-    const cx = engine.camera.viewportWidth / 2;
-    const cy = engine.camera.viewportHeight / 2;
-    engine.camera.zoomAtScreenPoint(1, cx, cy);
-    if (engine.spaceMode === 'a4-vertical') {
-      engine.camera.centerOnA4Page();
-    }
-    useAppStore.getState().setZoomPercent(100);
-    pointerRef.current?.syncSelectionUI();
-    engine.invalidateAll();
-    scheduleBoardSave();
-  }, [scheduleBoardSave]);
-
-  const handleZoomStep = useCallback((dir: -1 | 1) => {
-    pointerRef.current?.zoomByStep(dir > 0 ? 1.35 : 1 / 1.35);
-  }, []);
-
-  const handleZoomToPercent = useCallback(
-    (percent: number) => {
-      const engine = engineRef.current;
-      if (!engine) return;
-      pointerRef.current?.cancelZoomAnimation();
-      const targetZoom = Math.max(0.25, Math.min(4, percent / 100));
-      const cx = engine.camera.viewportWidth / 2;
-      const cy = engine.camera.viewportHeight / 2;
-      engine.camera.zoomAtScreenPoint(targetZoom, cx, cy);
-      useAppStore.getState().setZoomPercent(Math.round(targetZoom * 100));
-      pointerRef.current?.syncSelectionUI();
-      engine.invalidateAll();
-      scheduleBoardSave();
-    },
-    [scheduleBoardSave]
-  );
-
   const placeImageDescriptorOnBoard = useCallback(
     (opts: {
       assetId: string;
@@ -622,6 +591,27 @@ export const WhiteboardView: React.FC = () => {
         sheetsMeta: normalized ? normalized.sheets.map((s) => ({ id: s.id, name: s.name })) : [],
         activeSheetId: normalized?.activeSheetId ?? '',
       });
+      const savedTabIds = loadSavedOpenBoardIds();
+      if (savedTabIds.length > 0 || hydratedBoard) {
+        void listBoards().then((allBoards) => {
+          if (disposed) return;
+          const boardById = new Map(allBoards.map((b) => [b.id, b]));
+          const restored: { id: string; title: string }[] = [];
+          for (const id of savedTabIds) {
+            const found = boardById.get(id);
+            if (found && !restored.some((r) => r.id === id)) {
+              restored.push({ id: found.id, title: found.title });
+            }
+          }
+          const curActive = activeBoardRef.current;
+          if (curActive && !restored.some((r) => r.id === curActive.id)) {
+            restored.push({ id: curActive.id, title: curActive.title });
+          }
+          if (restored.length > 0) {
+            useAppStore.getState().setOpenBoards(restored);
+          }
+        });
+      }
       storeApi.hydrateSavedSettings(settings);
       const savedFps = useAppStore.getState().targetFps;
       const shouldOpenLibraryOnLaunch = !hydratedBoard || (settings.openLibraryOnLaunch ?? true);
@@ -650,6 +640,14 @@ export const WhiteboardView: React.FC = () => {
       const engine = new CanvasEngine(camera, activeSheet.background, activeSheet.spaceMode);
       engine.setTargetFps(savedFps);
       engine.setAssetLoader(loadAssetBlob);
+      let thumbAssetRaf = 0;
+      engine.setOnAssetLoaded(() => {
+        if (thumbAssetRaf) return;
+        thumbAssetRaf = window.requestAnimationFrame(() => {
+          thumbAssetRaf = 0;
+          setPageThumbTick((t) => (t + 1) & 0xffff);
+        });
+      });
       engine.setOnFlushElements(syncLatexOverlayList);
       engine.setOnFlushCamera((cam) => {
         if (latexTransformRef.current) {
@@ -765,6 +763,24 @@ export const WhiteboardView: React.FC = () => {
               }
               showToast(`Đã chọn tất cả ${count} đối tượng trên bảng`);
             }
+          },
+          onPanDelta: (dx, dy) => {
+            const st = useAppStore.getState();
+            if (
+              st.latexModalOpen ||
+              st.frameModalOpen ||
+              st.variationModalOpen ||
+              st.plotterModalOpen ||
+              st.exportModalOpen ||
+              st.settingsOpen ||
+              st.boardManagerOpen ||
+              st.solid3dModalOpen ||
+              st.captureModalOpen ||
+              st.inlineTextDraft
+            ) {
+              return;
+            }
+            pointerRef.current?.panByScreenDelta(dx, dy);
           },
           onEscape: () => {
             const st = useAppStore.getState();
@@ -1053,6 +1069,10 @@ export const WhiteboardView: React.FC = () => {
         onShapeCommitted: () => {
           useAppStore.getState().setActiveTool('pen');
         },
+        onRequestToolChange: (tool, preserveSelection) => {
+          preserveSelectionOnNextToolChangeRef.current = Boolean(preserveSelection);
+          useAppStore.getState().setActiveTool(tool);
+        },
         onToast: showToast,
         onConstructionHint: (hint) => useAppStore.getState().setConstructionPromptHint(hint),
         onRequestConstructionParam: (req) => {
@@ -1139,6 +1159,14 @@ export const WhiteboardView: React.FC = () => {
     syncLatexOverlayList,
     syncUndoRedo,
   ]);
+
+  useEffect(() => {
+    return subscribeBoardStorageEvents((event) => {
+      if (event.type === 'delete') {
+        useAppStore.getState().removeBoardTabs(event.boardIds);
+      }
+    });
+  }, []);
 
   useEffect(() => {
     if (!store.constructionBarOpen) {
@@ -1280,6 +1308,82 @@ export const WhiteboardView: React.FC = () => {
     setManualPageCount(nextIdx + 1);
     handleJumpToPage(nextIdx);
   }, [handleJumpToPage, totalA4Pages]);
+
+  const handleInsertA4Page = useCallback(
+    (opts: { position: 'before' | 'after'; paperStyle?: PagePaperOverride | null }) => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      const st = useAppStore.getState();
+      const currentIdx = Math.max(0, activePageIndex);
+      const insertIdx = opts.position === 'before' ? currentIdx : currentIdx + 1;
+      const insertY = insertIdx * A4_PAGE_HEIGHT;
+
+      const beforeMoved: BoardElement[] = [];
+      const afterMoved: BoardElement[] = [];
+      const shiftedElements = engine.elements.map((el) => {
+        const centerY = (el.bbox.minY + el.bbox.maxY) * 0.5;
+        if (centerY >= insertY) {
+          const moved = translateElement(el, 0, A4_PAGE_HEIGHT);
+          beforeMoved.push(el);
+          afterMoved.push(moved);
+          return moved;
+        }
+        return el;
+      });
+
+      if (afterMoved.length > 0) {
+        pointerRef.current?.clearSelection();
+        engine.setElements(shiftedElements);
+        syncLatexOverlayList(shiftedElements);
+        historyRef.current?.push({
+          label: 'Thêm trang A4',
+          deltas: [{ type: 'update', before: beforeMoved, after: afterMoved }],
+        });
+        syncUndoRedo();
+      }
+
+      const currentPageBg = resolvePageBackground(st.background, currentIdx);
+      const targetStyle: PagePaperOverride = opts.paperStyle ?? {
+        preset: currentPageBg.preset,
+        color: currentPageBg.color,
+        gridType: currentPageBg.gridType,
+      };
+
+      const nextOverrides: Record<number, PagePaperOverride> = {};
+      if (st.background.pageOverrides) {
+        for (const [kStr, val] of Object.entries(st.background.pageOverrides)) {
+          const p = Number(kStr);
+          if (!Number.isFinite(p)) continue;
+          nextOverrides[p >= insertIdx ? p + 1 : p] = val;
+        }
+      }
+
+      const matchesBoardBase =
+        targetStyle.preset === st.background.preset &&
+        targetStyle.color === st.background.color &&
+        targetStyle.gridType === st.background.gridType;
+      if (!matchesBoardBase) {
+        nextOverrides[insertIdx] = targetStyle;
+      }
+
+      st.setBackground({
+        showA4Guides: true,
+        pageOverrides: Object.keys(nextOverrides).length > 0 ? nextOverrides : undefined,
+      });
+
+      setManualPageCount((prev) => Math.max(prev + 1, totalA4Pages + 1, insertIdx + 1));
+      handleJumpToPage(insertIdx);
+      scheduleBoardSave(afterMoved.length > 0 ? shiftedElements : undefined);
+    },
+    [
+      activePageIndex,
+      handleJumpToPage,
+      scheduleBoardSave,
+      syncLatexOverlayList,
+      syncUndoRedo,
+      totalA4Pages,
+    ]
+  );
 
   const prevIsDarkRef = useRef<boolean | null>(null);
 
@@ -2070,177 +2174,11 @@ export const WhiteboardView: React.FC = () => {
     [applySheetToCanvas, flushCurrentBoardWithThumbnail]
   );
 
-  const handleSelectSheet = useCallback(
-    (targetSheetId: string) => {
-      const board = activeBoardRef.current;
-      const engine = engineRef.current;
-      if (!board || !engine) return;
-      const st = useAppStore.getState();
-      const flushed = buildBoardWithActiveSheet(
-        board,
-        st.spaceMode,
-        st.background,
-        engine.camera.toState(),
-        engine.elements
-      );
-      const sheets = flushed.sheets ?? [];
-      if (flushed.activeSheetId === targetSheetId) return;
-      const target = sheets.find((s) => s.id === targetSheetId);
-      if (!target) return;
-
-      const nextBoard: BoardRecord = {
-        ...flushed,
-        activeSheetId: target.id,
-        spaceMode: target.spaceMode,
-        background: target.background,
-        camera: target.camera,
-        elements: target.elements,
-        updatedAt: Date.now(),
-      };
-      activeBoardRef.current = nextBoard;
-      prevIsDarkRef.current = BACKGROUND_PRESETS[target.background.preset]?.isDark ?? true;
-      st.setBoardMeta({
-        boardId: nextBoard.id,
-        boardTitle: nextBoard.title,
-        spaceMode: target.spaceMode,
-        background: target.background,
-        sheetsMeta: sheets.map((s) => ({ id: s.id, name: s.name })),
-        activeSheetId: target.id,
-      });
-      applySheetToCanvas(target);
-      void saveBoardState(nextBoard);
-    },
-    [applySheetToCanvas, buildBoardWithActiveSheet]
-  );
-
-  const handleAddSheet = useCallback(() => {
-    const board = activeBoardRef.current;
-    const engine = engineRef.current;
-    if (!board || !engine) return;
-    const st = useAppStore.getState();
-    const flushed = buildBoardWithActiveSheet(
-      board,
-      st.spaceMode,
-      st.background,
-      engine.camera.toState(),
-      engine.elements
-    );
-    const sheets = flushed.sheets ?? [];
-    let nextNum = sheets.length + 1;
-    const existingNames = new Set(sheets.map((s) => s.name));
-    while (existingNames.has(`Sheet ${nextNum}`)) {
-      nextNum += 1;
-    }
-    const newSheet = createSheetRecord(`Sheet ${nextNum}`, st.spaceMode, st.background);
-    const nextSheets = [...sheets, newSheet];
-    const nextBoard: BoardRecord = {
-      ...flushed,
-      sheets: nextSheets,
-      activeSheetId: newSheet.id,
-      spaceMode: newSheet.spaceMode,
-      background: newSheet.background,
-      camera: newSheet.camera,
-      elements: [],
-      updatedAt: Date.now(),
-    };
-    activeBoardRef.current = nextBoard;
-    st.setBoardMeta({
-      boardId: nextBoard.id,
-      boardTitle: nextBoard.title,
-      spaceMode: newSheet.spaceMode,
-      background: newSheet.background,
-      sheetsMeta: nextSheets.map((s) => ({ id: s.id, name: s.name })),
-      activeSheetId: newSheet.id,
-    });
-    applySheetToCanvas(newSheet);
-    void saveBoardState(nextBoard);
-  }, [applySheetToCanvas, buildBoardWithActiveSheet]);
-
-  const handleRenameSheet = useCallback((sheetId: string, newName: string) => {
-    const board = activeBoardRef.current;
-    if (!board) return;
-    const { sheets, activeSheetId } = normalizeBoardSheets(board);
-    const updatedSheets = sheets.map((s) => (s.id === sheetId ? { ...s, name: newName } : s));
-    const nextBoard: BoardRecord = {
-      ...board,
-      sheets: updatedSheets,
-      activeSheetId,
-      updatedAt: Date.now(),
-    };
-    activeBoardRef.current = nextBoard;
-    useAppStore
-      .getState()
-      .setSheetsMeta(
-        updatedSheets.map((s) => ({ id: s.id, name: s.name })),
-        activeSheetId
-      );
-    void saveBoardState(nextBoard);
-  }, []);
-
-  const handleDeleteSheet = useCallback(
-    (sheetId: string) => {
-      const board = activeBoardRef.current;
-      const engine = engineRef.current;
-      if (!board || !engine) return;
-      const st = useAppStore.getState();
-      const flushed = buildBoardWithActiveSheet(
-        board,
-        st.spaceMode,
-        st.background,
-        engine.camera.toState(),
-        engine.elements
-      );
-      const sheets = flushed.sheets ?? [];
-      if (sheets.length <= 1) return;
-      const idx = sheets.findIndex((s) => s.id === sheetId);
-      if (idx < 0) return;
-
-      const remaining = sheets.filter((s) => s.id !== sheetId);
-      if (flushed.activeSheetId === sheetId) {
-        const nextActive = remaining[Math.max(0, idx - 1)] ?? remaining[0];
-        const nextBoard: BoardRecord = {
-          ...flushed,
-          sheets: remaining,
-          activeSheetId: nextActive.id,
-          spaceMode: nextActive.spaceMode,
-          background: nextActive.background,
-          camera: nextActive.camera,
-          elements: nextActive.elements,
-          updatedAt: Date.now(),
-        };
-        activeBoardRef.current = nextBoard;
-        prevIsDarkRef.current = BACKGROUND_PRESETS[nextActive.background.preset]?.isDark ?? true;
-        st.setBoardMeta({
-          boardId: nextBoard.id,
-          boardTitle: nextBoard.title,
-          spaceMode: nextActive.spaceMode,
-          background: nextActive.background,
-          sheetsMeta: remaining.map((s) => ({ id: s.id, name: s.name })),
-          activeSheetId: nextActive.id,
-        });
-        applySheetToCanvas(nextActive);
-        void saveBoardState(nextBoard);
-      } else {
-        const nextBoard: BoardRecord = {
-          ...flushed,
-          sheets: remaining,
-          updatedAt: Date.now(),
-        };
-        activeBoardRef.current = nextBoard;
-        st.setSheetsMeta(
-          remaining.map((s) => ({ id: s.id, name: s.name })),
-          flushed.activeSheetId ?? remaining[0].id
-        );
-        void saveBoardState(nextBoard);
-      }
-    },
-    [applySheetToCanvas, buildBoardWithActiveSheet]
-  );
-
   const handleRenameActiveBoard = useCallback((boardId: string, newTitle: string) => {
+    const st = useAppStore.getState();
+    st.renameBoardTab(boardId, newTitle);
     if (activeBoardRef.current && activeBoardRef.current.id === boardId) {
       activeBoardRef.current = { ...activeBoardRef.current, title: newTitle };
-      const st = useAppStore.getState();
       st.setBoardMeta({
         boardId,
         boardTitle: newTitle,
@@ -2249,6 +2187,62 @@ export const WhiteboardView: React.FC = () => {
       });
     }
   }, []);
+
+  const handleSelectBoardTab = useCallback(
+    async (targetBoardId: string) => {
+      if (targetBoardId === activeBoardRef.current?.id) return;
+      const target = await getBoardById(targetBoardId);
+      if (!target) {
+        useAppStore.getState().removeBoardTabs([targetBoardId]);
+        return;
+      }
+      await handleSelectBoard(target);
+    },
+    [handleSelectBoard]
+  );
+
+  const handleCloseBoardTab = useCallback(
+    async (targetBoardId: string) => {
+      const st = useAppStore.getState();
+      const currentTabs = st.openBoards;
+      const closedIdx = currentTabs.findIndex((t) => t.id === targetBoardId);
+      if (closedIdx === -1) return;
+      const remaining = currentTabs.filter((t) => t.id !== targetBoardId);
+      const isClosingActive = activeBoardRef.current?.id === targetBoardId;
+
+      if (isClosingActive) {
+        if (remaining.length > 0) {
+          const nextTab = remaining[Math.min(closedIdx, remaining.length - 1)];
+          const nextBoard = await getBoardById(nextTab.id);
+          st.removeBoardTabs([targetBoardId]);
+          if (nextBoard) {
+            await handleSelectBoard(nextBoard);
+          } else {
+            await handleSelectBoard(null);
+            st.setBoardManagerOpen(true);
+          }
+        } else {
+          await flushCurrentBoardWithThumbnail();
+          st.removeBoardTabs([targetBoardId]);
+          await handleSelectBoard(null, { skipFlush: true });
+          st.setBoardManagerOpen(true);
+        }
+      } else {
+        st.removeBoardTabs([targetBoardId]);
+      }
+    },
+    [flushCurrentBoardWithThumbnail, handleSelectBoard]
+  );
+
+  const handleRenameBoardTab = useCallback(
+    async (targetBoardId: string, newTitle: string) => {
+      const trimmed = newTitle.trim();
+      if (!trimmed) return;
+      await renameBoard(targetBoardId, trimmed);
+      handleRenameActiveBoard(targetBoardId, trimmed);
+    },
+    [handleRenameActiveBoard]
+  );
 
   const handleSaveSelectionToSnippets = useCallback(
     async (title: string, tags: string[]) => {
@@ -2417,22 +2411,30 @@ export const WhiteboardView: React.FC = () => {
         }
       }}
     >
+      {/* Open Notebooks Tabs Bar with Home button */}
+      <NotebookTabsBar
+        onSelectBoardTab={(id) => void handleSelectBoardTab(id)}
+        onCloseBoardTab={(id) => void handleCloseBoardTab(id)}
+        onRenameBoardTab={(id, title) => void handleRenameBoardTab(id, title)}
+        onOpenLibrary={() => {
+          store.setOpenPopover('none');
+          store.setBoardManagerOpen(true);
+        }}
+      />
+
       {/* Fixed Full-Width Top Toolbar */}
       <FloatingToolbar
         onUndo={handleUndo}
         onRedo={handleRedo}
-        onZoomReset={handleZoomReset}
-        onZoomStep={handleZoomStep}
-        onZoomToPercent={handleZoomToPercent}
         onAddPage={handleAddA4Page}
+        onInsertPage={handleInsertA4Page}
+        activePageIndex={activePageIndex}
         onTriggerImageUpload={() => imageUploadInputRef.current?.click()}
         onCaptureScreen={() => void handleCaptureAppScreen()}
         onStartRegionCapture={() => {
           setRegionDragBox(null);
           setRegionCaptureActive(true);
         }}
-        activePageIndex={activePageIndex}
-        totalPages={totalA4Pages}
         pageSidebarOpen={showPageSidebar}
         onTogglePageSidebar={handleTogglePageSidebar}
       />
@@ -2507,6 +2509,9 @@ export const WhiteboardView: React.FC = () => {
           elements={engineRef.current?.elements ?? []}
           background={store.background}
           renderTick={pageThumbTick}
+          imageCache={engineRef.current?.imageCache ?? null}
+          onRequestAsset={engineRef.current?.requestAsset}
+          onRequestPdfElement={engineRef.current?.requestPdfElement}
           onSelectPage={handleJumpToPage}
           onAddPage={handleAddA4Page}
           onClose={() => {
@@ -2643,15 +2648,6 @@ export const WhiteboardView: React.FC = () => {
         />
       </div>
 
-      {/* Bottom Sheet Tabs Bar */}
-      <SheetTabsBar
-        onSelectSheet={handleSelectSheet}
-        onAddSheet={handleAddSheet}
-        onRenameSheet={handleRenameSheet}
-        onDeleteSheet={handleDeleteSheet}
-        onOpenLibrary={() => store.setBoardManagerOpen(true)}
-      />
-
       <input
         ref={imageUploadInputRef}
         type="file"
@@ -2667,12 +2663,12 @@ export const WhiteboardView: React.FC = () => {
         const dockEdge = store.toolbarDock;
         const dockWrapperClass =
           dockEdge === 'top'
-            ? 'fixed z-40 top-[54px] left-1/2 -translate-x-1/2'
+            ? 'fixed z-40 top-[90px] left-1/2 -translate-x-1/2'
             : dockEdge === 'left'
               ? 'fixed z-40 left-20 top-1/2 -translate-y-1/2'
               : dockEdge === 'right'
                 ? 'fixed z-40 right-20 top-1/2 -translate-y-1/2'
-                : 'fixed z-40 bottom-[68px] left-1/2 -translate-x-1/2';
+                : 'fixed z-40 bottom-[32px] left-1/2 -translate-x-1/2';
         return (
           <>
             <AnimatedSlidePopover

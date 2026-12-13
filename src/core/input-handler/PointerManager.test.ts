@@ -4,6 +4,7 @@ import {
   type BackgroundConfig,
   type FunctionGraphElement,
   type GeometryElement,
+  type ImageElement,
   type StrokeElement,
   type VariationTableElement,
 } from '../../types/scene';
@@ -176,7 +177,10 @@ describe('PointerManager simultaneous multi-pen writing', () => {
     const history = new HistoryManager();
     let stabilizerLevel = 0;
     let multiPen = multiPenMode;
-    let activeTool: 'pen' | 'eraser' | 'lasso' | 'shape' | 'construct' = 'pen';
+    let activeTool: 'pen' | 'highlighter' | 'eraser' | 'lasso' | 'shape' | 'construct' = 'pen';
+    let penColor = '#0f172a';
+    let penSize = 3.5;
+    let penCursorStyle: 'crosshair' | 'none' = 'crosshair';
     let activeBasicShape: 'line-solid' | 'triangle' | 'rect' = 'line-solid';
     let activeConstructionTool: 'point' | 'move-point' = 'point';
     let solid3dDrawMode: Solid3DDrawMode = 'none';
@@ -196,8 +200,8 @@ describe('PointerManager simultaneous multi-pen writing', () => {
       getActiveConstructionTool: () => activeConstructionTool,
       getEraserMode: () => 'stroke',
       getEraserRadius: () => 16,
-      getPenColor: () => '#0f172a',
-      getPenSize: () => 3.5,
+      getPenColor: () => penColor,
+      getPenSize: () => penSize,
       getHighlighterColor: () => '#fde047',
       getHighlighterSize: () => 24,
       getHighlighterStraighten: () => true,
@@ -206,6 +210,7 @@ describe('PointerManager simultaneous multi-pen writing', () => {
       getStabilizerLevel: () => stabilizerLevel,
       getPalmRejection: () => true,
       getMultiPenMode: () => multiPen,
+      getPenCursorStyle: () => penCursorStyle,
       getSnapEnabled: () => false,
       getInkToShapeEnabled: () => false,
       getShapeShowVertexDots: () => true,
@@ -226,6 +231,18 @@ describe('PointerManager simultaneous multi-pen writing', () => {
       },
       onEditElement: () => {},
       onZoomChanged: () => {},
+      onRequestToolChange: (nextTool, preserveSelection) => {
+        if (
+          nextTool === 'pen' ||
+          nextTool === 'eraser' ||
+          nextTool === 'lasso' ||
+          nextTool === 'shape' ||
+          nextTool === 'construct'
+        ) {
+          activeTool = nextTool;
+        }
+        pm.handleToolChanged(nextTool, Boolean(preserveSelection));
+      },
       onToast: () => {},
       onConstructionHint: () => {},
       onRequestConstructionParam: () => {},
@@ -308,9 +325,19 @@ describe('PointerManager simultaneous multi-pen writing', () => {
       setStabilizerLevel: (level: number) => {
         stabilizerLevel = level;
       },
-      setTool: (t: 'pen' | 'eraser' | 'lasso' | 'shape' | 'construct') => {
+      setTool: (t: 'pen' | 'highlighter' | 'eraser' | 'lasso' | 'shape' | 'construct') => {
         activeTool = t;
       },
+      setPenColor: (c: string) => {
+        penColor = c;
+      },
+      setPenSize: (s: number) => {
+        penSize = s;
+      },
+      setPenCursorStyle: (c: 'crosshair' | 'none') => {
+        penCursorStyle = c;
+      },
+      getTool: () => activeTool,
       setBasicShape: (s: 'line-solid' | 'triangle' | 'rect') => {
         activeBasicShape = s;
       },
@@ -1932,6 +1959,56 @@ describe('PointerManager simultaneous multi-pen writing', () => {
     detach();
   });
 
+  it('matches pen and highlighter hover preview radius, color, and opacity 1:1 with written stroke output', () => {
+    const { engine, dispatch, setTool, setPenSize, setPenColor, setPenCursorStyle, detach } =
+      createHarness(false);
+
+    // 1pt blue pen -> hover radius is 0.5 world units (1pt diameter) with full opacity
+    setTool('pen');
+    setPenColor('#2563eb');
+    setPenSize(1);
+    dispatch('pointermove', 511, 300, 300, 'pen', { buttons: 0, pressure: 0 });
+    expect(engine.activeOverlay.penHoverCursor).toMatchObject({
+      color: '#2563eb',
+      radius: 0.5,
+      opacity: 1,
+      tool: 'pen',
+      active: false,
+    });
+
+    // 2pt pen -> hover radius is 1 world unit (2pt diameter), consistent before and during touchdown
+    setPenSize(2);
+    dispatch('pointermove', 511, 320, 300, 'pen', { buttons: 0, pressure: 0 });
+    expect(engine.activeOverlay.penHoverCursor?.radius).toBe(1);
+    dispatch('pointerdown', 512, 320, 300, 'pen', { buttons: 1, pressure: 0.5 });
+    expect(engine.activeOverlay.penHoverCursor?.radius).toBe(1);
+    expect(engine.activeOverlay.penHoverCursor?.color).toBe('#2563eb');
+    expect(engine.activeOverlay.penHoverCursor?.active).toBe(true);
+    dispatch('pointerup', 512, 320, 300, 'pen', { buttons: 0, pressure: 0 });
+
+    // Highlighter 24pt -> hover radius is 12 world units (24pt diameter) with highlighter color & 0.35 opacity
+    setTool('highlighter');
+    dispatch('pointermove', 513, 350, 300, 'pen', { buttons: 0, pressure: 0 });
+    expect(engine.activeOverlay.penHoverCursor).toMatchObject({
+      color: '#fde047',
+      radius: 12,
+      opacity: 0.35,
+      tool: 'highlighter',
+      active: false,
+    });
+
+    // When penCursorStyle is 'none' (iPad mode), no stylus hover/write overlay cursor is rendered
+    setTool('pen');
+    setPenCursorStyle('none');
+    dispatch('pointermove', 514, 360, 300, 'pen', { buttons: 0, pressure: 0 });
+    expect(engine.activeOverlay.penHoverCursor).toBeNull();
+    dispatch('pointerdown', 515, 360, 300, 'pen', { buttons: 1, pressure: 0.5 });
+    expect(engine.activeOverlay.penHoverCursor).toBeNull();
+    dispatch('pointerup', 515, 360, 300, 'pen', { buttons: 0, pressure: 0 });
+
+    detach();
+  });
+
   it('erases targeted strokes/shapes on scribble-out gesture and supports full Undo restoration', () => {
     const { engine, history, pm, dispatch, setTool, detach } = createHarness(false);
 
@@ -2058,6 +2135,125 @@ describe('PointerManager simultaneous multi-pen writing', () => {
     expect(pm.selectedIds.size).toBe(0);
     expect(engine.activeOverlay.selection).toBeNull();
     expect(getSelectedIds()).toEqual([]);
+
+    detach();
+  });
+
+  it('selects any object on right-click, switches tool to lasso for left-drag move/resize, and exits to pen on outside click or touch tap', () => {
+    const { engine, pm, dispatch, setTool, getTool, getSelectedIds, detach } = createHarness(false);
+
+    const imgEl: ImageElement = {
+      id: 'img-box',
+      type: 'image',
+      zIndex: 1,
+      assetId: 'asset_1',
+      x: 100,
+      y: 120,
+      width: 200,
+      height: 140,
+      rotation: 0,
+      filterMode: 'original',
+      bbox: { minX: 100, minY: 120, maxX: 300, maxY: 260 },
+    };
+    const strokeEl: StrokeElement = {
+      id: 'ink-1',
+      type: 'stroke',
+      zIndex: 2,
+      color: '#0f172a',
+      size: 3,
+      opacity: 1,
+      dashed: false,
+      pressureEnabled: false,
+      tool: 'pen',
+      points: [
+        { x: 420, y: 150, pressure: 0.5 },
+        { x: 520, y: 150, pressure: 0.5 },
+      ],
+      bbox: { minX: 418, minY: 148, maxX: 522, maxY: 152 },
+    };
+    engine.setElements([imgEl, strokeEl]);
+    setTool('pen');
+
+    // 1. Right-click image while in pen mode -> selects image AND switches tool to lasso
+    const imgCenter = engine.camera.worldToScreen(200, 190);
+    dispatch('pointerdown', 1, imgCenter.x, imgCenter.y, 'mouse', { button: 2, buttons: 2 });
+    expect(getSelectedIds()).toEqual(['img-box']);
+    expect(getTool()).toBe('lasso');
+    dispatch('pointerup', 1, imgCenter.x, imgCenter.y, 'mouse', { button: 2, buttons: 0 });
+    expect(getSelectedIds()).toEqual(['img-box']);
+    expect(getTool()).toBe('lasso');
+
+    // 2. Left-drag inside selection moves the image
+    const dragEnd = engine.camera.worldToScreen(240, 210);
+    dispatch('pointerdown', 2, imgCenter.x, imgCenter.y, 'mouse', { button: 0, buttons: 1 });
+    dispatch('pointermove', 2, dragEnd.x, dragEnd.y, 'mouse', { button: 0, buttons: 1 });
+    dispatch('pointerup', 2, dragEnd.x, dragEnd.y, 'mouse', { button: 0, buttons: 0 });
+    const movedImg = engine.elements.find((e) => e.id === 'img-box') as ImageElement;
+    expect(movedImg.x).toBeGreaterThan(100);
+    expect(movedImg.y).toBeGreaterThan(120);
+    expect(getTool()).toBe('lasso');
+
+    // 3. Left-drag bottom-right corner handle resizes the image
+    const brCorner = engine.camera.worldToScreen(movedImg.bbox.maxX, movedImg.bbox.maxY);
+    const brExpanded = engine.camera.worldToScreen(movedImg.bbox.maxX + 50, movedImg.bbox.maxY + 40);
+    dispatch('pointerdown', 3, brCorner.x, brCorner.y, 'mouse', { button: 0, buttons: 1 });
+    dispatch('pointermove', 3, brExpanded.x, brExpanded.y, 'mouse', { button: 0, buttons: 1 });
+    dispatch('pointerup', 3, brExpanded.x, brExpanded.y, 'mouse', { button: 0, buttons: 0 });
+    const resizedImg = engine.elements.find((e) => e.id === 'img-box') as ImageElement;
+    expect(resizedImg.width).toBeGreaterThan(200);
+    expect(resizedImg.height).toBeGreaterThan(140);
+
+    // 4. Left-click outside selection box -> clears selection and switches back to pen
+    const outside = engine.camera.worldToScreen(40, 40);
+    dispatch('pointerdown', 4, outside.x, outside.y, 'mouse', { button: 0, buttons: 1 });
+    dispatch('pointerup', 4, outside.x, outside.y, 'mouse', { button: 0, buttons: 0 });
+    expect(pm.selectedIds.size).toBe(0);
+    expect(getSelectedIds()).toEqual([]);
+    expect(getTool()).toBe('pen');
+
+    // 5. Right-click stroke while in pen mode -> selects stroke & switches to lasso; touch single-tap outside -> returns to pen
+    const strokePt = engine.camera.worldToScreen(470, 150);
+    dispatch('pointerdown', 5, strokePt.x, strokePt.y, 'mouse', { button: 2, buttons: 2 });
+    dispatch('pointerup', 5, strokePt.x, strokePt.y, 'mouse', { button: 2, buttons: 0 });
+    expect(getSelectedIds()).toEqual(['ink-1']);
+    expect(getTool()).toBe('lasso');
+
+    const touchOutside = engine.camera.worldToScreen(50, 500);
+    dispatch('pointerdown', 6, touchOutside.x, touchOutside.y, 'touch', { button: 0, buttons: 1 });
+    dispatch('pointerup', 6, touchOutside.x, touchOutside.y, 'touch', { button: 0, buttons: 0 });
+    expect(pm.selectedIds.size).toBe(0);
+    expect(getTool()).toBe('pen');
+
+    // 6. Right-click stroke again -> lasso; right-click empty space outside selection -> exits to pen
+    dispatch('pointerdown', 7, strokePt.x, strokePt.y, 'mouse', { button: 2, buttons: 2 });
+    dispatch('pointerup', 7, strokePt.x, strokePt.y, 'mouse', { button: 2, buttons: 0 });
+    expect(getSelectedIds()).toEqual(['ink-1']);
+    expect(getTool()).toBe('lasso');
+
+    dispatch('pointerdown', 8, outside.x, outside.y, 'mouse', { button: 2, buttons: 2 });
+    dispatch('pointerup', 8, outside.x, outside.y, 'mouse', { button: 2, buttons: 0 });
+    expect(pm.selectedIds.size).toBe(0);
+    expect(getTool()).toBe('pen');
+
+    // 7. With Palm Rejection ON, single finger tap on an unlocked element selects it like right-click and switches to lasso
+    dispatch('pointerdown', 9, imgCenter.x, imgCenter.y, 'touch', { button: 0, buttons: 1 });
+    dispatch('pointerup', 9, imgCenter.x, imgCenter.y, 'touch', { button: 0, buttons: 0 });
+    expect(getSelectedIds()).toEqual(['img-box']);
+    expect(getTool()).toBe('lasso');
+
+    // Finger drag inside selection still pans/moves the object, and tapping empty space returns to pen
+    dispatch('pointerdown', 10, touchOutside.x, touchOutside.y, 'touch', { button: 0, buttons: 1 });
+    dispatch('pointerup', 10, touchOutside.x, touchOutside.y, 'touch', { button: 0, buttons: 0 });
+    expect(pm.selectedIds.size).toBe(0);
+    expect(getTool()).toBe('pen');
+
+    // Keyboard/programmatic panByScreenDelta pans vertically at zoom=1 and both axes when zoomed in
+    engine.camera.applyState({ x: 0, y: 0, zoom: 2 });
+    const beforePan = engine.camera.toState();
+    pm.panByScreenDelta(-80, -80);
+    const afterPan = engine.camera.toState();
+    expect(afterPan.x).toBeGreaterThan(beforePan.x);
+    expect(afterPan.y).toBeGreaterThan(beforePan.y);
 
     detach();
   });

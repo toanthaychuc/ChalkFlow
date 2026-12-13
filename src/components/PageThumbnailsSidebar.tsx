@@ -1,20 +1,27 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Plus, X } from 'lucide-react';
 import {
   A4_PAGE_HEIGHT,
   A4_PAGE_WIDTH,
   BACKGROUND_PRESETS,
+  resolvePageBackground,
   type BackgroundConfig,
   type BoardElement,
+  type ImageElement,
+  type ImageFilterMode,
 } from '../types/scene';
 import {
-  renderGeometryElement,
-  renderStrokeElement,
+  drawCommittedBoardElement,
+  type ImageBitmapCache,
 } from '../core/canvas-engine/ElementRenderer';
+import { getPdfElementCachePrefix } from '../tools/pdf-snipper/pdfCacheKey';
 import { bboxesIntersect } from '../core/utils/bbox';
-import { renderFunctionGraphElement } from '../tools/function-plotter/renderer';
+import { renderLatexFallbackToCanvas } from '../tools/exporter/ExportRenderer';
 import { renderVariationTableElement } from '../tools/variation-table/renderer';
 import { getSlideMotionStyle, useSlidePresence, useTargetFps } from './AnimatedSlidePopover';
+
+const svgThumbCache = new Map<string, HTMLImageElement>();
+const svgThumbLoading = new Set<string>();
 
 interface PageThumbnailsSidebarProps {
   visible: boolean;
@@ -23,6 +30,9 @@ interface PageThumbnailsSidebarProps {
   elements: BoardElement[];
   background: BackgroundConfig;
   renderTick: number;
+  imageCache?: ImageBitmapCache | null;
+  onRequestAsset?: (assetId: string, filterMode: ImageFilterMode) => void;
+  onRequestPdfElement?: (el: ImageElement, tierMaxPx: number) => void;
   onSelectPage: (pageIndex: number) => void;
   onAddPage: () => void;
   onClose: () => void;
@@ -35,12 +45,16 @@ export const PageThumbnailsSidebar: React.FC<PageThumbnailsSidebarProps> = ({
   elements,
   background,
   renderTick,
+  imageCache = null,
+  onRequestAsset,
+  onRequestPdfElement,
   onSelectPage,
   onAddPage,
   onClose,
 }) => {
   const targetFps = useTargetFps();
   const { mounted, visible: slideVisible } = useSlidePresence(visible);
+  const [svgTick, setSvgTick] = useState(0);
   if (!mounted) return null;
 
   const isDark = BACKGROUND_PRESETS[background.preset]?.isDark ?? true;
@@ -92,7 +106,11 @@ export const PageThumbnailsSidebar: React.FC<PageThumbnailsSidebarProps> = ({
                 pageIndex={idx}
                 elements={elements}
                 background={background}
-                renderTick={renderTick}
+                renderTick={renderTick + svgTick}
+                imageCache={imageCache}
+                onRequestAsset={onRequestAsset}
+                onRequestPdfElement={onRequestPdfElement}
+                onSvgLoaded={() => setSvgTick((t) => (t + 1) & 0xffff)}
               />
             </button>
           );
@@ -117,8 +135,40 @@ const PageMiniCanvas: React.FC<{
   elements: BoardElement[];
   background: BackgroundConfig;
   renderTick: number;
-}> = ({ pageIndex, elements, background, renderTick }) => {
+  imageCache: ImageBitmapCache | null;
+  onRequestAsset?: (assetId: string, filterMode: ImageFilterMode) => void;
+  onRequestPdfElement?: (el: ImageElement, tierMaxPx: number) => void;
+  onSvgLoaded: () => void;
+}> = ({
+  pageIndex,
+  elements,
+  background,
+  renderTick,
+  imageCache,
+  onRequestAsset,
+  onRequestPdfElement,
+  onSvgLoaded,
+}) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [inView, setInView] = useState(pageIndex < 6);
+
+  useEffect(() => {
+    const el = canvasRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setInView(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setInView(true);
+        }
+      },
+      { rootMargin: '220px 0px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -126,91 +176,138 @@ const PageMiniCanvas: React.FC<{
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const w = 88;
-    const h = Math.round((w * A4_PAGE_HEIGHT) / A4_PAGE_WIDTH);
-    canvas.width = w;
-    canvas.height = h;
+    const cssW = 88;
+    const cssH = Math.round((cssW * A4_PAGE_HEIGHT) / A4_PAGE_WIDTH);
+    const dpr = Math.min(2, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
+    canvas.width = Math.round(cssW * dpr);
+    canvas.height = Math.round(cssH * dpr);
 
-    const scale = w / A4_PAGE_WIDTH;
+    const scale = (cssW * dpr) / A4_PAGE_WIDTH;
     const yStart = pageIndex * A4_PAGE_HEIGHT;
     const yEnd = yStart + A4_PAGE_HEIGHT;
     const pageBox = { minX: 0, minY: yStart, maxX: A4_PAGE_WIDTH, maxY: yEnd };
 
-    const presetInfo = BACKGROUND_PRESETS[background.preset];
+    const pageBg = resolvePageBackground(background, pageIndex);
+    const presetInfo = BACKGROUND_PRESETS[pageBg.preset];
     const isDark = presetInfo?.isDark ?? true;
     const gridColor = presetInfo?.gridColor ?? '#ffffff';
 
     ctx.save();
-    ctx.fillStyle = background.color;
-    ctx.fillRect(0, 0, w, h);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.fillStyle = pageBg.color;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
 
     ctx.scale(scale, scale);
     ctx.translate(0, -yStart);
 
-    // Subtle miniature grid
-    if (background.gridType !== 'none') {
+    // Miniature grid matching actual page paper style
+    if (pageBg.gridType !== 'none') {
       ctx.save();
       ctx.strokeStyle = gridColor;
-      ctx.globalAlpha = Math.min(0.2, background.gridOpacity);
-      ctx.lineWidth = 4;
-      const step = Math.max(32, background.gridSpacing * 2);
-      ctx.beginPath();
-      if (background.gridType === 'square' || background.gridType === 'ruled') {
-        for (let y = yStart; y <= yEnd; y += step) {
-          ctx.moveTo(0, y);
-          ctx.lineTo(A4_PAGE_WIDTH, y);
-        }
-      }
-      if (background.gridType === 'square') {
+      ctx.fillStyle = gridColor;
+      ctx.globalAlpha = Math.min(0.24, pageBg.gridOpacity);
+      ctx.lineWidth = Math.max(2, 1 / scale);
+      const step = Math.max(32, pageBg.gridSpacing * 2);
+      if (pageBg.gridType === 'dot') {
+        const dotR = Math.max(2, 1.5 / scale);
+        ctx.beginPath();
         for (let x = 0; x <= A4_PAGE_WIDTH; x += step) {
-          ctx.moveTo(x, yStart);
-          ctx.lineTo(x, yEnd);
+          for (let y = yStart; y <= yEnd; y += step) {
+            ctx.moveTo(x + dotR, y);
+            ctx.arc(x, y, dotR, 0, Math.PI * 2);
+          }
         }
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        if (pageBg.gridType === 'square' || pageBg.gridType === 'ruled') {
+          for (let y = yStart; y <= yEnd; y += step) {
+            ctx.moveTo(0, y);
+            ctx.lineTo(A4_PAGE_WIDTH, y);
+          }
+        }
+        if (pageBg.gridType === 'square') {
+          for (let x = 0; x <= A4_PAGE_WIDTH; x += step) {
+            ctx.moveTo(x, yStart);
+            ctx.lineTo(x, yEnd);
+          }
+        }
+        ctx.stroke();
       }
-      ctx.stroke();
       ctx.restore();
     }
 
-    // Elements intersecting this A4 page
+    const reqAsset = inView && onRequestAsset ? onRequestAsset : () => {};
+    const reqPdf =
+      inView && onRequestPdfElement
+        ? (imgEl: ImageElement, tierPx: number) => {
+            if (
+              imgEl.pdfSource &&
+              imageCache?.findBestPdfFallback(
+                getPdfElementCachePrefix(imgEl.pdfSource, imgEl.filterMode)
+              )
+            ) {
+              return;
+            }
+            onRequestPdfElement(imgEl, tierPx);
+          }
+        : undefined;
+
+    // Render ALL committed elements intersecting this A4 page cleanly
     for (const el of elements) {
       if (!bboxesIntersect(el.bbox, pageBox)) continue;
-      switch (el.type) {
-        case 'stroke':
-          renderStrokeElement(ctx, el, isDark);
-          break;
-        case 'geometry':
-          renderGeometryElement(ctx, el);
-          break;
-        case 'variation-table':
-          renderVariationTableElement(ctx, el);
-          break;
-        case 'function-graph':
-          renderFunctionGraphElement(ctx, el);
-          break;
-        case 'latex':
-          ctx.fillStyle = el.color;
-          ctx.fillRect(el.x, el.y, Math.min(el.width, 280), Math.max(12, el.fontSize));
-          break;
-        case 'image':
-        case 'curtain':
-          ctx.fillStyle = isDark ? 'rgba(255,255,255,0.22)' : 'rgba(15,23,42,0.18)';
-          ctx.fillRect(el.x, el.y, el.width, el.height);
-          break;
-        case 'frame':
-          ctx.strokeStyle = el.color;
-          ctx.lineWidth = 2;
-          ctx.strokeRect(el.x, el.y, el.width, el.height);
-          break;
+      if (el.type === 'latex') {
+        if (el.compiledSvg) {
+          const cachedSvg = svgThumbCache.get(el.compiledSvg);
+          if (cachedSvg && cachedSvg.complete && cachedSvg.naturalWidth > 0) {
+            ctx.drawImage(cachedSvg, el.x, el.y, el.width, el.height);
+          } else {
+            if (!svgThumbLoading.has(el.compiledSvg) && typeof Image !== 'undefined') {
+              svgThumbLoading.add(el.compiledSvg);
+              const img = new Image();
+              img.onload = () => {
+                svgThumbLoading.delete(el.compiledSvg!);
+                svgThumbCache.set(el.compiledSvg!, img);
+                onSvgLoaded();
+              };
+              img.onerror = () => svgThumbLoading.delete(el.compiledSvg!);
+              img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(el.compiledSvg)}`;
+            }
+            renderLatexFallbackToCanvas(ctx, el, el.color);
+          }
+        } else {
+          renderLatexFallbackToCanvas(ctx, el, el.color);
+        }
+        continue;
+      }
+      if (el.type === 'variation-table') {
+        renderVariationTableElement(ctx, el);
+        continue;
+      }
+      if (imageCache) {
+        drawCommittedBoardElement(ctx, el, pageBg, imageCache, reqAsset, isDark, scale, reqPdf);
       }
     }
 
     ctx.restore();
-  }, [pageIndex, elements, background, renderTick]);
+  }, [
+    pageIndex,
+    elements,
+    background,
+    renderTick,
+    imageCache,
+    inView,
+    onRequestAsset,
+    onRequestPdfElement,
+    onSvgLoaded,
+  ]);
 
   return (
     <canvas
       ref={canvasRef}
-      className="w-[88px] shrink-0 rounded border border-black/15 shadow-sm"
+      style={{ width: '88px', aspectRatio: `${A4_PAGE_WIDTH} / ${A4_PAGE_HEIGHT}` }}
+      className="shrink-0 rounded border border-black/15 shadow-sm"
     />
   );
 };

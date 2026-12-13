@@ -346,7 +346,7 @@ export const SettingsModal: React.FC = () => {
                   Palm Rejection (Chỉ vẽ bằng bút trên iPad)
                 </div>
                 <div className="mt-0.5 text-xs opacity-70">
-                  Bút vẽ (Apple Pencil) để viết; ngón tay dùng kéo bảng, chụm phóng to thu nhỏ, chạm đúp để phóng vừa trang giấy / quay lại, và kéo/đổi kích thước đối tượng đang chọn (chạm ra ngoài để bỏ chọn).
+                  Bút vẽ (Apple Pencil) để viết; ngón tay dùng kéo bảng, chụm phóng to thu nhỏ, chạm để chọn đối tượng như chuột phải, chạm đúp để phóng vừa trang giấy / quay lại, và kéo/đổi kích thước đối tượng đang chọn (chạm ra ngoài để bỏ chọn).
                 </div>
               </div>
               <input

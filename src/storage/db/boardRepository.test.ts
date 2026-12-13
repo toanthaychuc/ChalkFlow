@@ -127,7 +127,7 @@ describe('boardRepository sheets helpers', () => {
       activeTool: 'pen' as const,
       penStyle: 'fountain' as const,
       fountainContrast: 0.9,
-      penCursorStyle: 'magic-pen' as const,
+      penCursorStyle: 'minimal-pen' as const,
       dashedMode: true,
       eraserMode: 'precision' as const,
       selectMode: 'lasso' as const,
@@ -157,7 +157,7 @@ describe('boardRepository sheets helpers', () => {
 
     expect(next.penStyle).toBe('fountain');
     expect(next.fountainContrast).toBe(0.9);
-    expect(next.penCursorStyle).toBe('magic-pen');
+    expect(next.penCursorStyle).toBe('minimal-pen');
     expect(next.dashedMode).toBe(true);
     expect(next.eraserMode).toBe('precision');
     expect(next.selectMode).toBe('lasso');

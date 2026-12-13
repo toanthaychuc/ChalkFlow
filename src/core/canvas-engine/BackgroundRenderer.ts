@@ -2,6 +2,7 @@ import {
   A4_PAGE_HEIGHT,
   A4_PAGE_WIDTH,
   BACKGROUND_PRESETS,
+  resolvePageBackground,
   type BackgroundConfig,
   type BoardSpaceMode,
 } from '../../types/scene';
@@ -87,69 +88,143 @@ export function renderBackgroundLayer(
     ctx.fillRect(-padInner, sheetTop, A4_PAGE_WIDTH + padInner * 2, sheetBottom - sheetTop);
     ctx.fillStyle = background.color;
     ctx.fillRect(0, sheetTop, A4_PAGE_WIDTH, sheetBottom - sheetTop);
-  }
 
-  // 3. Grid lines (clipped inside A4 column when A4 framing is active)
-  if (background.gridType !== 'none' && camera.zoom >= 0.3) {
-    ctx.save();
-    if (showA4Framing) {
-      const lastPage = Math.max(0, Math.ceil(visible.maxY / A4_PAGE_HEIGHT));
-      ctx.beginPath();
-      ctx.rect(0, 0, A4_PAGE_WIDTH, (lastPage + 1) * A4_PAGE_HEIGHT);
-      ctx.clip();
-    }
-
-    ctx.strokeStyle = gridColor;
-    ctx.fillStyle = gridColor;
-    ctx.globalAlpha = background.gridOpacity;
-    ctx.lineWidth = pxLineW / scalePxY;
-
-    const gMinX = showA4Framing ? Math.max(0, visible.minX) : visible.minX;
-    const gMaxX = showA4Framing ? Math.min(A4_PAGE_WIDTH, visible.maxX) : visible.maxX;
-    const gMinY = showA4Framing ? Math.max(0, visible.minY) : visible.minY;
-    const gMaxY = visible.maxY;
-
-    const startX = Math.floor(gMinX / spacing) * spacing;
-    const endX = Math.ceil(gMaxX / spacing) * spacing;
-    const startY = Math.floor(gMinY / spacing) * spacing;
-    const endY = Math.ceil(gMaxY / spacing) * spacing;
-
-    if (background.gridType === 'ruled') {
-      ctx.beginPath();
-      for (let y = startY; y <= endY; y += spacing) {
-        const sy = snapWorldY(y);
-        ctx.moveTo(gMinX, sy);
-        ctx.lineTo(gMaxX, sy);
-      }
-      ctx.stroke();
-    } else if (background.gridType === 'square') {
-      ctx.beginPath();
-      for (let x = startX; x <= endX; x += spacing) {
-        const sx = snapWorldX(x);
-        ctx.moveTo(sx, gMinY);
-        ctx.lineTo(sx, gMaxY);
-      }
-      for (let y = startY; y <= endY; y += spacing) {
-        const sy = snapWorldY(y);
-        ctx.moveTo(gMinX, sy);
-        ctx.lineTo(gMaxX, sy);
-      }
-      ctx.stroke();
-    } else if (background.gridType === 'dot') {
-      const dotRadius = Math.max(0.8, 1.35 / Math.sqrt(camera.zoom));
-      const step = camera.zoom < 0.45 ? spacing * 2 : spacing;
-      const sx = Math.floor(gMinX / step) * step;
-      const sy = Math.floor(gMinY / step) * step;
-      ctx.beginPath();
-      for (let x = sx; x <= endX; x += step) {
-        for (let y = sy; y <= endY; y += step) {
-          ctx.moveTo(x + dotRadius, y);
-          ctx.arc(x, y, dotRadius, 0, Math.PI * 2);
+    // Fill custom per-page paper overrides cleanly on top of base sheet column
+    if (background.pageOverrides) {
+      for (let p = firstPage; p <= lastPage; p++) {
+        const pageBg = resolvePageBackground(background, p);
+        if (pageBg.color !== background.color) {
+          ctx.fillStyle = pageBg.color;
+          ctx.fillRect(0, p * A4_PAGE_HEIGHT, A4_PAGE_WIDTH, A4_PAGE_HEIGHT);
         }
       }
-      ctx.fill();
     }
-    ctx.restore();
+  }
+
+  // 3. Grid lines (clipped per A4 page when A4 framing is active so each page can use its own grid style)
+  if (camera.zoom >= 0.3) {
+    if (showA4Framing) {
+      const firstPage = Math.max(0, Math.floor(visible.minY / A4_PAGE_HEIGHT));
+      const lastPage = Math.max(firstPage, Math.ceil(visible.maxY / A4_PAGE_HEIGHT));
+      for (let p = firstPage; p <= lastPage; p++) {
+        const pageBg = resolvePageBackground(background, p);
+        if (pageBg.gridType === 'none') continue;
+        const pagePreset = BACKGROUND_PRESETS[pageBg.preset];
+        const pageGridColor = pagePreset?.gridColor ?? gridColor;
+        const pTop = p * A4_PAGE_HEIGHT;
+        const pBottom = (p + 1) * A4_PAGE_HEIGHT;
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, pTop, A4_PAGE_WIDTH, A4_PAGE_HEIGHT);
+        ctx.clip();
+
+        ctx.strokeStyle = pageGridColor;
+        ctx.fillStyle = pageGridColor;
+        ctx.globalAlpha = pageBg.gridOpacity;
+        ctx.lineWidth = pxLineW / scalePxY;
+
+        const gMinX = Math.max(0, visible.minX);
+        const gMaxX = Math.min(A4_PAGE_WIDTH, visible.maxX);
+        const gMinY = Math.max(pTop, visible.minY);
+        const gMaxY = Math.min(pBottom, visible.maxY);
+
+        const startX = Math.floor(gMinX / spacing) * spacing;
+        const endX = Math.ceil(gMaxX / spacing) * spacing;
+        const startY = Math.floor(gMinY / spacing) * spacing;
+        const endY = Math.ceil(gMaxY / spacing) * spacing;
+
+        if (pageBg.gridType === 'ruled') {
+          ctx.beginPath();
+          for (let y = startY; y <= endY; y += spacing) {
+            const sy = snapWorldY(y);
+            ctx.moveTo(gMinX, sy);
+            ctx.lineTo(gMaxX, sy);
+          }
+          ctx.stroke();
+        } else if (pageBg.gridType === 'square') {
+          ctx.beginPath();
+          for (let x = startX; x <= endX; x += spacing) {
+            const sx = snapWorldX(x);
+            ctx.moveTo(sx, gMinY);
+            ctx.lineTo(sx, gMaxY);
+          }
+          for (let y = startY; y <= endY; y += spacing) {
+            const sy = snapWorldY(y);
+            ctx.moveTo(gMinX, sy);
+            ctx.lineTo(gMaxX, sy);
+          }
+          ctx.stroke();
+        } else if (pageBg.gridType === 'dot') {
+          const dotRadius = Math.max(0.8, 1.35 / Math.sqrt(camera.zoom));
+          const step = camera.zoom < 0.45 ? spacing * 2 : spacing;
+          const sx = Math.floor(gMinX / step) * step;
+          const sy = Math.floor(gMinY / step) * step;
+          ctx.beginPath();
+          for (let x = sx; x <= endX; x += step) {
+            for (let y = sy; y <= endY; y += step) {
+              ctx.moveTo(x + dotRadius, y);
+              ctx.arc(x, y, dotRadius, 0, Math.PI * 2);
+            }
+          }
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+    } else if (background.gridType !== 'none') {
+      ctx.save();
+      ctx.strokeStyle = gridColor;
+      ctx.fillStyle = gridColor;
+      ctx.globalAlpha = background.gridOpacity;
+      ctx.lineWidth = pxLineW / scalePxY;
+
+      const gMinX = visible.minX;
+      const gMaxX = visible.maxX;
+      const gMinY = visible.minY;
+      const gMaxY = visible.maxY;
+
+      const startX = Math.floor(gMinX / spacing) * spacing;
+      const endX = Math.ceil(gMaxX / spacing) * spacing;
+      const startY = Math.floor(gMinY / spacing) * spacing;
+      const endY = Math.ceil(gMaxY / spacing) * spacing;
+
+      if (background.gridType === 'ruled') {
+        ctx.beginPath();
+        for (let y = startY; y <= endY; y += spacing) {
+          const sy = snapWorldY(y);
+          ctx.moveTo(gMinX, sy);
+          ctx.lineTo(gMaxX, sy);
+        }
+        ctx.stroke();
+      } else if (background.gridType === 'square') {
+        ctx.beginPath();
+        for (let x = startX; x <= endX; x += spacing) {
+          const sx = snapWorldX(x);
+          ctx.moveTo(sx, gMinY);
+          ctx.lineTo(sx, gMaxY);
+        }
+        for (let y = startY; y <= endY; y += spacing) {
+          const sy = snapWorldY(y);
+          ctx.moveTo(gMinX, sy);
+          ctx.lineTo(gMaxX, sy);
+        }
+        ctx.stroke();
+      } else if (background.gridType === 'dot') {
+        const dotRadius = Math.max(0.8, 1.35 / Math.sqrt(camera.zoom));
+        const step = camera.zoom < 0.45 ? spacing * 2 : spacing;
+        const sx = Math.floor(gMinX / step) * step;
+        const sy = Math.floor(gMinY / step) * step;
+        ctx.beginPath();
+        for (let x = sx; x <= endX; x += step) {
+          for (let y = sy; y <= endY; y += step) {
+            ctx.moveTo(x + dotRadius, y);
+            ctx.arc(x, y, dotRadius, 0, Math.PI * 2);
+          }
+        }
+        ctx.fill();
+      }
+      ctx.restore();
+    }
   }
 
   // 4. Crisp A4 page borders, page break dividers & margin labels
@@ -191,6 +266,8 @@ export function renderBackgroundLayer(
     ctx.textBaseline = 'middle';
 
     for (let p = firstPage; p <= lastPage; p++) {
+      const pageIsDark =
+        BACKGROUND_PRESETS[resolvePageBackground(background, p).preset]?.isDark ?? isDark;
       const topY = p * A4_PAGE_HEIGHT;
       const badgeText = `#${p + 1}`;
       const textW = ctx.measureText(badgeText).width + 12 / camera.zoom;
@@ -198,12 +275,12 @@ export function renderBackgroundLayer(
       const bx = 8 / camera.zoom;
       const by = topY + 8 / camera.zoom;
 
-      ctx.fillStyle = isDark ? 'rgba(56,189,248,0.14)' : 'rgba(2,132,199,0.1)';
+      ctx.fillStyle = pageIsDark ? 'rgba(56,189,248,0.14)' : 'rgba(2,132,199,0.1)';
       ctx.beginPath();
       ctx.roundRect(bx, by, textW, badgeH, 5 / camera.zoom);
       ctx.fill();
 
-      ctx.fillStyle = isDark ? 'rgba(125,211,252,0.85)' : 'rgba(3,105,161,0.85)';
+      ctx.fillStyle = pageIsDark ? 'rgba(125,211,252,0.85)' : 'rgba(3,105,161,0.85)';
       ctx.fillText(badgeText, bx + 6 / camera.zoom, by + badgeH / 2);
     }
 

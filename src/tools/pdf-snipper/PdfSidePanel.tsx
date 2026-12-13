@@ -445,7 +445,7 @@ export const PdfSidePanel: React.FC<PdfSidePanelProps> = ({
         ...getSlideMotionStyle('right', visible, targetFps),
         width: `${panelWidthPx}px`,
       }}
-      className={`fixed right-0 top-12 bottom-0 z-30 flex max-w-[72vw] flex-col border-l shadow-2xl ${panelClass}`}
+      className={`fixed right-0 top-[84px] bottom-0 z-30 flex max-w-[72vw] flex-col border-l shadow-2xl ${panelClass}`}
       onPointerDown={(e) => e.stopPropagation()}
     >
       {/* Drag-to-resize left edge handle (double-click to reset auto A4 width) */}

@@ -52,7 +52,7 @@ export function computeFittedCalculatorSidebarWidth(
   viewportHeight = typeof window !== 'undefined' ? window.innerHeight : 800,
   iframeSupported = true
 ): number {
-  const iframeH = Math.max(360, viewportHeight - 48 - 44);
+  const iframeH = Math.max(360, viewportHeight - 84 - 44);
   // Match fx-580VN X chassis aspect ratio (375 / 760) + small horizontal stage padding (14px)
   const idealW = Math.round((iframeH - 12) * (375 / 760)) + 14;
   // Standard desktop browsers enforce a wider minimum outer width on popup windows (~360-376px)
@@ -81,8 +81,8 @@ export function openCalculatorPopupWindow(url: string, sidebarWidthPx?: number):
         computeFittedCalculatorSidebarWidth(window.innerWidth, window.innerHeight, false)
     )
   );
-  // Position inside the right sidebar slot right below the 48px toolbar + 44px calculator header
-  const headerTopOffset = 92;
+  // Position inside the right sidebar slot right below the 36px tabs + 48px toolbar + 44px calculator header
+  const headerTopOffset = 128;
   const slotH = Math.max(380, window.innerHeight - headerTopOffset);
   const inElectron = isElectronRuntime();
 
@@ -237,7 +237,7 @@ const CasioFx580CalculatorPanel: React.FC<
         ...getSlideMotionStyle('right', slideVisible, targetFps),
         width: `${panelWidthPx}px`,
       }}
-      className="fixed right-0 top-12 bottom-0 z-30 flex max-w-[52vw] flex-col border-l border-white/15 bg-[#1b1c20] shadow-2xl"
+      className="fixed right-0 top-[84px] bottom-0 z-30 flex max-w-[52vw] flex-col border-l border-white/15 bg-[#1b1c20] shadow-2xl"
     >
       {/* Drag-to-resize left edge handle (double-click to reset auto-fitted width) */}
       <div

@@ -79,6 +79,7 @@ export class CanvasEngine {
   private assetLoader: AssetLoaderFn | null = null;
   private onFlushCamera: ((camera: Camera) => void) | null = null;
   private onFlushElements: ((elements: BoardElement[]) => void) | null = null;
+  private onAssetLoaded: (() => void) | null = null;
 
   constructor(camera: Camera, background: BackgroundConfig, spaceMode: BoardSpaceMode) {
     this.camera = camera;
@@ -122,6 +123,18 @@ export class CanvasEngine {
   public setOnFlushElements(cb: (elements: BoardElement[]) => void): void {
     this.onFlushElements = cb;
   }
+
+  public setOnAssetLoaded(cb: () => void): void {
+    this.onAssetLoaded = cb;
+  }
+
+  public requestAsset = (assetId: string, filterMode: ImageFilterMode): void => {
+    this.handleRequestAsset(assetId, filterMode);
+  };
+
+  public requestPdfElement = (el: ImageElement, tierMaxPx: number): void => {
+    this.handleRequestPdfElement(el, tierMaxPx);
+  };
 
   public mount(
     bgCanvas: HTMLCanvasElement,
@@ -423,6 +436,7 @@ export class CanvasEngine {
         const processed = await createFilteredImageBitmap(blob, filterMode);
         this.imageCache.set(cacheKey, processed);
         this.invalidateCommitted();
+        this.onAssetLoaded?.();
       } catch {
         // Ignore broken asset
       }
@@ -447,6 +461,7 @@ export class CanvasEngine {
         if (!bmp) return;
         this.imageCache.set(tierKey, bmp);
         this.invalidateCommitted();
+        this.onAssetLoaded?.();
       } catch {
         // Ignore broken PDF asset
       }

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  BookOpen,
+  ArrowDown,
+  ArrowUp,
   BoxSelect,
   Calculator,
   Check,
@@ -10,6 +11,7 @@ import {
   Download,
   DraftingCompass,
   Eraser,
+  FilePlus2,
   Gauge,
   Grid3X3,
   GripHorizontal,
@@ -20,8 +22,6 @@ import {
   Lasso,
   LineChart,
   Maximize2,
-  Menu,
-  Minus,
   Pen,
   PenTool,
   Plus,
@@ -33,7 +33,13 @@ import {
   Table2,
   Undo2,
 } from 'lucide-react';
-import { BACKGROUND_PRESETS } from '../types/scene';
+import {
+  BACKGROUND_PRESETS,
+  resolvePageBackground,
+  type BackgroundPresetId,
+  type GridType,
+  type PagePaperOverride,
+} from '../types/scene';
 import { LASER_COLOR_OPTIONS, VIRTUAL_CALCULATORS, getVirtualCalculator } from '../types/tools';
 import { useAppStore } from '../store/useAppStore';
 import { BasicShapeIcon } from './MathStampsPopover';
@@ -51,15 +57,15 @@ import {
 interface FloatingToolbarProps {
   onUndo: () => void;
   onRedo: () => void;
-  onZoomReset: () => void;
-  onZoomStep?: (dir: -1 | 1) => void;
-  onZoomToPercent?: (percent: number) => void;
   onAddPage?: () => void;
+  onInsertPage?: (opts: {
+    position: 'before' | 'after';
+    paperStyle?: PagePaperOverride | null;
+  }) => void;
+  activePageIndex?: number;
   onTriggerImageUpload: () => void;
   onCaptureScreen?: () => void;
   onStartRegionCapture?: () => void;
-  activePageIndex: number;
-  totalPages: number;
   pageSidebarOpen: boolean;
   onTogglePageSidebar: () => void;
 }
@@ -67,14 +73,11 @@ interface FloatingToolbarProps {
 export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
   onUndo,
   onRedo,
-  onZoomReset,
-  onZoomStep,
-  onZoomToPercent,
+  onInsertPage,
+  activePageIndex = 0,
   onTriggerImageUpload,
   onCaptureScreen,
   onStartRegionCapture,
-  activePageIndex,
-  totalPages,
   pageSidebarOpen,
   onTogglePageSidebar,
 }) => {
@@ -116,7 +119,6 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
     setOpenPopover,
     setSettingsOpen,
     shortcuts,
-    zoomPercent,
     rulerVisible,
     setRulerVisible,
     setSquareVisible,
@@ -137,7 +139,6 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
     openFrameModal,
     openVariationModal,
     openPlotterModal,
-    setBoardManagerOpen,
     setExportModalOpen,
     setCaptureModalOpen,
     casioOpen,
@@ -189,8 +190,10 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
   const [calculatorPopoverLeft, setCalculatorPopoverLeft] = useState<number | null>(null);
   const captureBtnRef = useRef<HTMLButtonElement | null>(null);
   const [capturePopoverLeft, setCapturePopoverLeft] = useState<number | null>(null);
-  const zoomBtnRef = useRef<HTMLButtonElement | null>(null);
-  const [zoomPopoverLeft, setZoomPopoverLeft] = useState<number | null>(null);
+  const addPageBtnRef = useRef<HTMLButtonElement | null>(null);
+  const [addPagePopoverLeft, setAddPagePopoverLeft] = useState<number | null>(null);
+  const [newPagePreset, setNewPagePreset] = useState<BackgroundPresetId | null>(null);
+  const [newPageGrid, setNewPageGrid] = useState<GridType | null>(null);
 
   const persistentTool: 'pen' | 'highlighter' | 'eraser' | null =
     activeTool === 'pen' || activeTool === 'construct' || activeTool === 'shape'
@@ -293,6 +296,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
       | 'rulers'
       | 'calculator-menu'
       | 'capture-menu'
+      | 'add-page'
       | 'zoom-menu'
       | 'laser'
       | 'eraser'
@@ -311,19 +315,19 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
     if (edge === 'left') {
       return {
         left: Math.min(window.innerWidth - estW - 8, rect.right + 10),
-        top: Math.max(54, Math.min(window.innerHeight - estH - 8, rect.top - 24)),
+        top: Math.max(90, Math.min(window.innerHeight - estH - 8, rect.top - 24)),
       };
     }
     if (edge === 'right') {
       return {
         left: Math.max(8, rect.left - estW - 10),
-        top: Math.max(54, Math.min(window.innerHeight - estH - 8, rect.top - 24)),
+        top: Math.max(90, Math.min(window.innerHeight - estH - 8, rect.top - 24)),
       };
     }
     if (edge === 'bottom') {
       return {
         left: Math.max(12, Math.min(window.innerWidth - estW - 12, rect.left - estW / 3)),
-        top: Math.max(54, rect.top - estH - 10),
+        top: Math.max(90, rect.top - estH - 10),
       };
     }
     return {
@@ -336,8 +340,8 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
     const w = window.innerWidth;
     const h = window.innerHeight;
     const sideThreshold = Math.min(200, w * 0.22);
-    if (clientX < sideThreshold && clientY > 76 && clientY < h - 76) return 'left';
-    if (clientX > w - sideThreshold && clientY > 76 && clientY < h - 76) return 'right';
+    if (clientX < sideThreshold && clientY > 112 && clientY < h - 76) return 'left';
+    if (clientX > w - sideThreshold && clientY > 112 && clientY < h - 76) return 'right';
     if (clientY > h * 0.56) return 'bottom';
     return 'top';
   };
@@ -375,7 +379,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
       Math.min(window.innerWidth - barW - 8, drag.originX + (e.clientX - drag.startX))
     );
     const nextY = Math.max(
-      52,
+      88,
       Math.min(window.innerHeight - barH - 8, drag.originY + (e.clientY - drag.startY))
     );
     setDragPos({ x: Math.round(nextX), y: Math.round(nextY) });
@@ -410,33 +414,34 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
       <header
         data-chalkflow-ui="true"
         onPointerDown={(e) => e.stopPropagation()}
-        onWheel={(e) => {
-          if (e.currentTarget.scrollWidth > e.currentTarget.clientWidth && e.deltaY !== 0) {
-            e.currentTarget.scrollLeft += e.deltaY;
-          }
-        }}
-        className="relative z-40 flex h-12 w-full shrink-0 items-center gap-0.5 overflow-x-auto overflow-y-hidden border-b border-[#e5dfd9] bg-[#fcfbfa] px-2 text-slate-700 select-none"
+        className="relative z-40 flex h-12 w-full shrink-0 items-center gap-0.5 overflow-hidden border-b border-[#e5dfd9] bg-[#fcfbfa] px-2 text-slate-700 select-none"
       >
-        {/* 1. Library / Page Sidebar */}
-        <button
-          type="button"
-          onClick={() => {
-            setOpenPopover('none');
-            setBoardManagerOpen(true);
-          }}
-          title="Thư viện sổ & Project"
-          className={btnBase}
-        >
-          <Menu size={16} />
-        </button>
-
+        {/* Fixed Left + Primary Writing Tools */}
+        <div className="flex shrink-0 items-center gap-0.5">
+        {/* Page Sidebar */}
         <button
           type="button"
           onClick={onTogglePageSidebar}
           title="Hiện / Ẩn thanh trang A4"
           className={`${btnBase} ${pageSidebarOpen ? btnActive : ''}`}
         >
-          <BookOpen size={16} />
+          <svg
+            width="17"
+            height="17"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.9"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <rect x="3" y="4.5" width="18" height="15" rx="3" />
+            <line x1="11.5" y1="4.5" x2="11.5" y2="19.5" />
+            <line x1="6" y1="8.7" x2="9" y2="8.7" />
+            <line x1="6" y1="12" x2="9" y2="12" />
+            <line x1="6" y1="15.3" x2="9" y2="15.3" />
+          </svg>
         </button>
 
         {/* Undo / Redo */}
@@ -502,53 +507,28 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           <ChevronDown size={10} className="opacity-65" />
         </button>
 
-        {/* Page & Zoom Indicator */}
-        <div className="mx-0.5 flex h-7 shrink-0 items-center rounded-lg text-xs font-medium tabular-nums text-slate-600">
-          {onZoomStep && (
-            <button
-              type="button"
-              onClick={() => onZoomStep(-1)}
-              title="Thu nhỏ nhanh"
-              className="flex h-6 w-5 items-center justify-center rounded-md transition hover:bg-[#efeae5] active:scale-95"
-            >
-              <Minus size={11} />
-            </button>
-          )}
+        {onInsertPage && (
           <button
-            ref={zoomBtnRef}
+            ref={addPageBtnRef}
             type="button"
             onClick={() => {
-              if (zoomBtnRef.current) {
-                const rect = zoomBtnRef.current.getBoundingClientRect();
-                setZoomPopoverLeft(
-                  Math.max(12, Math.min(window.innerWidth - 150, rect.left))
+              if (addPageBtnRef.current) {
+                const rect = addPageBtnRef.current.getBoundingClientRect();
+                setAddPagePopoverLeft(
+                  Math.max(12, Math.min(window.innerWidth - 316, rect.left - 80))
                 );
               }
-              togglePopover('zoom-menu');
+              togglePopover('add-page');
             }}
-            title="Chọn tỉ lệ thu phóng (75%, 100%, 220%, 240%)"
-            className={`flex h-7 items-center gap-1 rounded-md px-1.5 transition hover:bg-[#efeae5] ${
-              openPopover === 'zoom-menu' ? 'bg-[#efeae5] text-[#5b121b]' : ''
+            title="Thêm trang A4 (Phía trước / Sau & Chọn mẫu giấy)"
+            className={`flex h-8 shrink-0 items-center gap-0.5 rounded-lg px-1.5 text-slate-700 transition hover:bg-[#efeae5] active:scale-95 ${
+              openPopover === 'add-page' ? btnActive : ''
             }`}
           >
-            <span>
-              {activePageIndex + 1} / {totalPages}
-            </span>
-            <span className="opacity-45">·</span>
-            <span>{zoomPercent}%</span>
-            <ChevronDown size={10} className="opacity-55" />
+            <FilePlus2 size={16} />
+            <ChevronDown size={10} className="opacity-65" />
           </button>
-          {onZoomStep && (
-            <button
-              type="button"
-              onClick={() => onZoomStep(1)}
-              title="Phóng to nhanh"
-              className="flex h-6 w-5 items-center justify-center rounded-md transition hover:bg-[#efeae5] active:scale-95"
-            >
-              <Plus size={11} />
-            </button>
-          )}
-        </div>
+        )}
 
         <div className="mx-1 h-5 w-px shrink-0 bg-[#e2dbd4]" />
 
@@ -686,7 +666,19 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           <TextBoxToolIcon size={16} />
         </button>
 
+        </div>
+
         <div className="mx-1 h-5 w-px shrink-0 bg-[#e2dbd4]" />
+
+        {/* Scrollable Right Group: Shapes, Construction, Graphing, Inserts, Calculator, Settings */}
+        <div
+          onWheel={(e) => {
+            if (e.currentTarget.scrollWidth > e.currentTarget.clientWidth && e.deltaY !== 0) {
+              e.currentTarget.scrollLeft += e.deltaY;
+            }
+          }}
+          className="cf-no-scrollbar flex min-w-0 flex-1 touch-pan-x items-center gap-0.5 overflow-x-auto overflow-y-hidden overscroll-x-contain"
+        >
 
         {/* ALL Geometry, Math & Teaching Tools Directly on Top Bar */}
         <button
@@ -861,57 +853,15 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
         >
           <Settings size={16} />
         </button>
-      </header>
-
-      {/* Zoom Percentage Preset Dropdown */}
-      <AnimatedSlidePopover
-        open={openPopover === 'zoom-menu'}
-        edge="top"
-        wrapperStyle={zoomPopoverLeft !== null ? { left: `${zoomPopoverLeft}px` } : undefined}
-        wrapperClassName={`fixed top-[54px] z-40 ${
-          zoomPopoverLeft === null ? 'left-1/2 -translate-x-1/2' : ''
-        }`}
-      >
-        <div className={`w-36 rounded-2xl border p-1.5 shadow-xl ${dropdownStyle}`}>
-          <div className="mb-1 px-2 text-[10px] font-bold uppercase tracking-wider opacity-60">
-            Tỉ lệ thu phóng
-          </div>
-          <div className="flex flex-col gap-0.5 text-xs">
-            {[75, 100, 220, 240].map((pct) => {
-              const isCurrent = Math.abs(zoomPercent - pct) <= 1;
-              return (
-                <button
-                  key={pct}
-                  type="button"
-                  onClick={() => {
-                    if (onZoomToPercent) {
-                      onZoomToPercent(pct);
-                    } else if (pct === 100) {
-                      onZoomReset();
-                    }
-                    setOpenPopover('none');
-                  }}
-                  className={`flex h-9 w-full items-center justify-between rounded-xl px-2.5 font-semibold tabular-nums transition ${
-                    isCurrent
-                      ? 'bg-[#650f12] text-white'
-                      : 'hover:bg-current/10'
-                  }`}
-                >
-                  <span>{pct}%</span>
-                  {isCurrent && <Check size={13} />}
-                </button>
-              );
-            })}
-          </div>
         </div>
-      </AnimatedSlidePopover>
+      </header>
 
       {/* Grouped Virtual Rulers Vertical Dropdown */}
       <AnimatedSlidePopover
         open={openPopover === 'rulers'}
         edge="top"
         wrapperStyle={rulersPopoverLeft !== null ? { left: `${rulersPopoverLeft}px` } : undefined}
-        wrapperClassName={`fixed top-[54px] z-40 ${
+        wrapperClassName={`fixed top-[90px] z-40 ${
           rulersPopoverLeft === null ? 'left-1/2 -translate-x-1/2' : ''
         }`}
       >
@@ -1033,7 +983,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
         open={openPopover === 'calculator-menu'}
         edge="top"
         wrapperStyle={calculatorPopoverLeft !== null ? { left: `${calculatorPopoverLeft}px` } : undefined}
-        wrapperClassName={`fixed top-[54px] z-40 ${
+        wrapperClassName={`fixed top-[90px] z-40 ${
           calculatorPopoverLeft === null ? 'left-1/2 -translate-x-1/2' : ''
         }`}
       >
@@ -1104,9 +1054,9 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
         <div
           className={`pointer-events-none fixed z-20 rounded-2xl border-2 border-dashed border-[#6b1420]/55 bg-[#6b1420]/10 transition-all duration-150 ${
             dragHoverEdge === 'top'
-              ? 'top-[56px] left-1/2 h-11 w-72 -translate-x-1/2'
+              ? 'top-[92px] left-1/2 h-11 w-72 -translate-x-1/2'
               : dragHoverEdge === 'bottom'
-                ? 'bottom-[50px] left-1/2 h-11 w-72 -translate-x-1/2'
+                ? 'bottom-[14px] left-1/2 h-11 w-72 -translate-x-1/2'
                 : dragHoverEdge === 'left'
                   ? 'left-[10px] top-1/2 h-64 w-11 -translate-y-1/2'
                   : 'right-[10px] top-1/2 h-64 w-11 -translate-y-1/2'
@@ -1123,9 +1073,9 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           dragPos !== null
             ? 'fixed z-40'
             : effectiveEdge === 'top'
-              ? 'fixed top-[56px] left-1/2 -translate-x-1/2 z-30'
+              ? 'fixed top-[92px] left-1/2 -translate-x-1/2 z-30'
               : effectiveEdge === 'bottom'
-                ? 'fixed bottom-[50px] left-1/2 -translate-x-1/2 z-30'
+                ? 'fixed bottom-[14px] left-1/2 -translate-x-1/2 z-30'
                 : effectiveEdge === 'left'
                   ? 'fixed left-[10px] top-1/2 -translate-y-1/2 z-30'
                   : 'fixed right-[10px] top-1/2 -translate-y-1/2 z-30';
@@ -1589,7 +1539,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
             wrapperStyle={
               colorPopoverAnchor
                 ? { left: `${colorPopoverAnchor.left}px`, top: `${colorPopoverAnchor.top}px` }
-                : { top: '104px' }
+                : { top: '140px' }
             }
             wrapperClassName={`fixed z-40 ${!colorPopoverAnchor ? 'left-1/2 -translate-x-1/2' : ''}`}
           >
@@ -1693,7 +1643,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
         wrapperStyle={
           sizePopoverAnchor
             ? { left: `${sizePopoverAnchor.left}px`, top: `${sizePopoverAnchor.top}px` }
-            : { top: '104px' }
+            : { top: '140px' }
         }
         wrapperClassName={`fixed z-40 ${!sizePopoverAnchor ? 'left-1/2 -translate-x-1/2' : ''}`}
       >
@@ -1781,7 +1731,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
       <AnimatedSlidePopover
         open={openPopover === 'laser'}
         edge="top"
-        wrapperClassName="fixed top-[54px] left-1/2 -translate-x-1/2 z-40"
+        wrapperClassName="fixed top-[90px] left-1/2 -translate-x-1/2 z-40"
       >
         <div
           className={`w-72 rounded-2xl border p-2.5 shadow-xl ${dropdownStyle}`}
@@ -1892,7 +1842,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
       <AnimatedSlidePopover
         open={openPopover === 'select'}
         edge="top"
-        wrapperClassName="fixed top-[54px] left-1/2 -translate-x-1/2 z-40"
+        wrapperClassName="fixed top-[90px] left-1/2 -translate-x-1/2 z-40"
       >
         <div
           className={`w-64 rounded-2xl border p-2.5 shadow-xl ${dropdownStyle}`}
@@ -1947,7 +1897,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
         open={openPopover === 'capture-menu'}
         edge="top"
         wrapperStyle={capturePopoverLeft !== null ? { left: `${capturePopoverLeft}px` } : undefined}
-        wrapperClassName={`fixed top-[54px] z-40 ${
+        wrapperClassName={`fixed top-[90px] z-40 ${
           capturePopoverLeft === null ? 'left-1/2 -translate-x-1/2' : ''
         }`}
       >
@@ -1994,6 +1944,170 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
             </button>
           </div>
         </div>
+      </AnimatedSlidePopover>
+
+      {/* Add A4 Page Popover (Before / After + Paper Template Selector) */}
+      <AnimatedSlidePopover
+        open={openPopover === 'add-page'}
+        edge="top"
+        wrapperStyle={addPagePopoverLeft !== null ? { left: `${addPagePopoverLeft}px` } : undefined}
+        wrapperClassName={`fixed top-[90px] z-40 ${
+          addPagePopoverLeft === null ? 'left-1/2 -translate-x-1/2' : ''
+        }`}
+      >
+        {(() => {
+          const curPageBg = resolvePageBackground(background, activePageIndex);
+          const curGridLabel =
+            curPageBg.gridType === 'none'
+              ? 'Trống'
+              : curPageBg.gridType === 'ruled'
+                ? 'Kẻ ngang'
+                : curPageBg.gridType === 'square'
+                  ? 'Ô ly'
+                  : 'Chấm bi';
+          const curPresetInfo = BACKGROUND_PRESETS[curPageBg.preset];
+          const isUsingCurrentPage = newPagePreset === null && newPageGrid === null;
+
+          const triggerInsert = (position: 'before' | 'after') => {
+            if (!onInsertPage) return;
+            const paperStyle: PagePaperOverride | null = isUsingCurrentPage
+              ? null
+              : {
+                  preset: newPagePreset ?? curPageBg.preset,
+                  color:
+                    newPagePreset !== null
+                      ? BACKGROUND_PRESETS[newPagePreset].color
+                      : curPageBg.color,
+                  gridType: newPageGrid ?? curPageBg.gridType,
+                };
+            onInsertPage({ position, paperStyle });
+            setNewPagePreset(null);
+            setNewPageGrid(null);
+            setOpenPopover('none');
+          };
+
+          return (
+            <div className={`w-76 rounded-2xl border p-3 shadow-xl ${dropdownStyle}`}>
+              <div className="mb-2 flex items-center justify-between px-0.5">
+                <span className="text-[11px] font-bold uppercase tracking-wider opacity-65">
+                  Thêm trang (Trang #{activePageIndex + 1})
+                </span>
+              </div>
+
+              {/* Default option: Same as current page */}
+              <button
+                type="button"
+                onClick={() => {
+                  setNewPagePreset(null);
+                  setNewPageGrid(null);
+                }}
+                className={`mb-2.5 flex w-full items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-left text-xs transition ${
+                  isUsingCurrentPage
+                    ? 'border-[#881337] bg-[#881337]/15 font-semibold text-[#5b121b] dark:text-rose-300'
+                    : 'border-current/15 opacity-80 hover:opacity-100'
+                }`}
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <span
+                    className="h-4 w-4 shrink-0 rounded-full border border-current/25"
+                    style={{ backgroundColor: curPageBg.color }}
+                  />
+                  <span className="truncate">
+                    Giống trang hiện tại ({curPresetInfo?.label} · {curGridLabel})
+                  </span>
+                </div>
+                {isUsingCurrentPage && <Check size={14} className="shrink-0" />}
+              </button>
+
+              {/* Paper Color */}
+              <div className="mb-2.5">
+                <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider opacity-60">
+                  Màu giấy (tùy chọn)
+                </div>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {(Object.keys(BACKGROUND_PRESETS) as BackgroundPresetId[]).map((id) => {
+                    const p = BACKGROUND_PRESETS[id];
+                    const selected = newPagePreset === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setNewPagePreset(selected ? null : id)}
+                        title={p.label}
+                        className={`flex flex-col items-center gap-1 rounded-xl border px-1.5 py-1.5 text-[10px] font-medium transition ${
+                          selected
+                            ? 'border-[#881337] bg-[#881337]/15 ring-1 ring-[#881337]/40'
+                            : 'border-current/15 opacity-80 hover:opacity-100'
+                        }`}
+                      >
+                        <span
+                          className="h-4 w-4 rounded-full border border-current/25"
+                          style={{ backgroundColor: p.color }}
+                        />
+                        <span className="w-full truncate text-center">
+                          {p.label.replace('Bảng ', '').replace('Giấy ', '')}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Paper Grid */}
+              <div className="mb-3">
+                <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider opacity-60">
+                  Mẫu kẻ giấy (tùy chọn)
+                </div>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {(
+                    [
+                      { id: 'none', label: 'Trống' },
+                      { id: 'ruled', label: 'Kẻ ngang' },
+                      { id: 'square', label: 'Ô ly' },
+                      { id: 'dot', label: 'Chấm bi' },
+                    ] as { id: GridType; label: string }[]
+                  ).map((g) => {
+                    const selected = newPageGrid === g.id;
+                    return (
+                      <button
+                        key={g.id}
+                        type="button"
+                        onClick={() => setNewPageGrid(selected ? null : g.id)}
+                        className={`h-8 rounded-lg border px-1 text-[11px] font-medium transition ${
+                          selected
+                            ? 'border-[#881337] bg-[#881337]/15 ring-1 ring-[#881337]/40'
+                            : 'border-current/15 opacity-80 hover:opacity-100'
+                        }`}
+                      >
+                        {g.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Position Actions */}
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => triggerInsert('before')}
+                  className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-current/20 bg-current/5 px-2.5 text-xs font-semibold transition hover:bg-[#881337] hover:text-white"
+                >
+                  <ArrowUp size={14} />
+                  <span>Phía trước</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => triggerInsert('after')}
+                  className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl bg-[#650f12] px-2.5 text-xs font-semibold text-white transition hover:bg-[#7d1418]"
+                >
+                  <ArrowDown size={14} />
+                  <span>Phía sau</span>
+                </button>
+              </div>
+            </div>
+          );
+        })()}
       </AnimatedSlidePopover>
     </>
   );

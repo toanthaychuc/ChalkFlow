@@ -228,4 +228,26 @@ describe('CanvasEngine target FPS pacing', () => {
     expect(cache.get('pdf::doc::p5::full::original::t2048')).toBeDefined();
     expect(cache.get('pdf::doc::p32::full::original::t2048')).toBeDefined();
   });
+
+  it('resolves per-page paper style overrides while defaulting other pages to board background', async () => {
+    const { resolvePageBackground } = await import('../../types/scene');
+    const baseBg = {
+      preset: 'whiteboard' as const,
+      color: '#ffffff',
+      gridType: 'ruled' as const,
+      gridSpacing: 32,
+      gridOpacity: 0.22,
+      showA4Guides: true,
+      pageOverrides: {
+        1: { preset: 'greenboard' as const, color: '#16382c', gridType: 'square' as const },
+      },
+    };
+    expect(resolvePageBackground(baseBg, 0)).toBe(baseBg);
+    expect(resolvePageBackground(baseBg, 1)).toMatchObject({
+      preset: 'greenboard',
+      color: '#16382c',
+      gridType: 'square',
+      gridSpacing: 32,
+    });
+  });
 });

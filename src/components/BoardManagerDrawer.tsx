@@ -519,11 +519,11 @@ export const BoardManagerDrawer: React.FC<BoardManagerDrawerProps> = ({
         <div className="flex items-center gap-3.5">
           <button
             type="button"
-            disabled={allBoards.length === 0}
+            disabled={allBoards.length === 0 || !activeBoardId}
             onClick={onClose}
             title={
-              allBoards.length === 0
-                ? 'Hãy tạo ít nhất một sổ mới để viết'
+              allBoards.length === 0 || !activeBoardId
+                ? 'Hãy chọn hoặc tạo một sổ tay để viết'
                 : 'Quay lại sổ đang mở'
             }
             className="flex items-center gap-1.5 rounded-full border border-[#e2dcd6] bg-white px-3.5 py-1.5 text-sm font-medium text-slate-700 transition hover:bg-[#f7f4f1] disabled:cursor-not-allowed disabled:opacity-40"

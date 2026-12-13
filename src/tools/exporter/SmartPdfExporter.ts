@@ -3,6 +3,7 @@ import { PDFDocument, rgb, type PDFEmbeddedPage } from 'pdf-lib';
 import {
   A4_PAGE_HEIGHT,
   A4_PAGE_WIDTH,
+  resolvePageBackground,
   type BBox,
   type BoardElement,
 } from '../../types/scene';
@@ -167,6 +168,8 @@ export async function exportBoardToSmartPdf(
     for (let i = 0; i < slices.length; i++) {
       if (i > 0) doc.addPage('a4', orientation);
       const slice = slices[i];
+      const slicePageIdx = Math.max(0, Math.floor((slice.yStart + 10) / A4_PAGE_HEIGHT));
+      const sliceBackground = resolvePageBackground(board.background, slicePageIdx);
       const region: BBox = {
         minX,
         minY: slice.yStart,
@@ -177,7 +180,7 @@ export async function exportBoardToSmartPdf(
       await renderBoardPageToVectorPdf({
         doc,
         elements,
-        background: board.background,
+        background: sliceBackground,
         region,
         pdfW,
         pdfH,
@@ -315,10 +318,15 @@ export async function exportBoardToSmartPdf(
 
     slicePlacements.push(placements);
 
+    const sliceBg = resolvePageBackground(
+      board.background,
+      Math.max(0, Math.floor((slice.yStart + 10) / A4_PAGE_HEIGHT))
+    );
+
     await renderBoardPageToVectorPdf({
       doc: bgGridDoc,
       elements,
-      background: board.background,
+      background: sliceBg,
       region,
       pdfW,
       pdfH,
@@ -330,7 +338,7 @@ export async function exportBoardToSmartPdf(
     await renderBoardPageToVectorPdf({
       doc: annotationDoc,
       elements,
-      background: board.background,
+      background: sliceBg,
       region,
       pdfW,
       pdfH,

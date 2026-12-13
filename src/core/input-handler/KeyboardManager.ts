@@ -11,6 +11,7 @@ export interface KeyboardCallbacks {
   onSelectAll?: () => void;
   onPaste: (e: ClipboardEvent) => void;
   onEscape?: () => void;
+  onPanDelta?: (dx: number, dy: number) => void;
 }
 
 export function normalizeKeyCombo(e: Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey'>): string {
@@ -98,6 +99,23 @@ export class KeyboardManager {
         return;
       }
 
+      if (
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        (e.key === 'ArrowUp' ||
+          e.key === 'ArrowDown' ||
+          e.key === 'ArrowLeft' ||
+          e.key === 'ArrowRight')
+      ) {
+        const step = e.shiftKey ? 240 : 80;
+        const dx = e.key === 'ArrowLeft' ? step : e.key === 'ArrowRight' ? -step : 0;
+        const dy = e.key === 'ArrowUp' ? step : e.key === 'ArrowDown' ? -step : 0;
+        e.preventDefault();
+        this.callbacks.onPanDelta?.(dx, dy);
+        return;
+      }
+
       const combo = normalizeKeyCombo(e);
       if (!combo) return;
 
@@ -181,5 +199,5 @@ export class KeyboardManager {
 function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   const tag = target.tagName.toLowerCase();
-  return tag === 'input' || tag === 'textarea' || target.isContentEditable;
+  return tag === 'input' || tag === 'textarea' || tag === 'select' || target.isContentEditable;
 }

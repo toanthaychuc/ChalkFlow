@@ -154,13 +154,18 @@ export function selectElementsInLasso(
   return Array.from(selected);
 }
 
-export function selectElementAtPoint(elements: BoardElement[], point: Point): ElementId[] {
+export function selectElementAtPoint(
+  elements: BoardElement[],
+  point: Point,
+  hitTol = 8
+): ElementId[] {
+  const pointTol = Math.max(12, hitTol * 1.25);
   // Pass 1: standalone point elements have top priority so clicking a point on/near a segment selects ONLY that point
   for (let i = elements.length - 1; i >= 0; i--) {
     const el = elements[i];
     if (el.locked || el.type !== 'geometry' || !isStandalonePointElement(el)) continue;
     const v = el.vertices[0];
-    if (Math.hypot(point.x - v.x, point.y - v.y) <= 12) {
+    if (Math.hypot(point.x - v.x, point.y - v.y) <= pointTol) {
       if (el.groupId) {
         return elements.filter((other) => other.groupId === el.groupId).map((o) => o.id);
       }
@@ -171,7 +176,7 @@ export function selectElementAtPoint(elements: BoardElement[], point: Point): El
   for (let i = elements.length - 1; i >= 0; i--) {
     const el = elements[i];
     if (el.locked || isStandalonePointElement(el)) continue;
-    if (hitTestElement(el, point, 8)) {
+    if (hitTestElement(el, point, hitTol)) {
       if (el.groupId) {
         return elements.filter((other) => other.groupId === el.groupId).map((o) => o.id);
       }

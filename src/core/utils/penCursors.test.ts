@@ -24,8 +24,9 @@ describe('penCursors catalog', () => {
     }
 
     expect(resolvePenCursorCss('crosshair')).toBe('crosshair');
-    expect(resolvePenCursorCss('hand-green-pen')).toContain('url("data:image/svg+xml;charset=utf-8,');
-    expect(resolvePenCursorCss('hand-green-pen')).toContain('3 3, crosshair');
+    expect(resolvePenCursorCss('none')).toBe('none');
+    expect(resolvePenCursorCss('minimal-pen')).toContain('url("data:image/svg+xml;charset=utf-8,');
+    expect(resolvePenCursorCss('minimal-pen')).toContain('4 4, crosshair');
     expect(getPenCursorPreset('unknown-cursor').id).toBe('crosshair');
   });
 });

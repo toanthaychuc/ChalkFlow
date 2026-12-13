@@ -39,6 +39,7 @@ import {
   buildCrispCenterlinePoints,
   drawDashedPolyline,
   drawPolygonPath,
+  getFountainNibAspectRatio,
   getFreehandPolygon,
   renderFountainStroke,
   shouldUseUniformVectorStroke,
@@ -135,7 +136,10 @@ function computeFastDirtyScreenRect(
 
   if (state.penHoverCursor) {
     const pc = state.penHoverCursor;
-    const pPad = (pc.active ? 38 : pc.radius + 6) / Math.max(0.25, camera.zoom);
+    const invZoom = 1 / Math.max(0.25, camera.zoom);
+    const pPad = pc.active
+      ? Math.max(pc.radius + 2, 38 * invZoom)
+      : pc.radius + 6 * invZoom;
     if (pc.x - pPad < minX) minX = pc.x - pPad;
     if (pc.y - pPad < minY) minY = pc.y - pPad;
     if (pc.x + pPad > maxX) maxX = pc.x + pPad;
@@ -174,6 +178,11 @@ export interface ActiveOverlayState {
     y: number;
     color: string;
     radius: number;
+    tool?: 'pen' | 'highlighter' | 'laser' | string;
+    opacity?: number;
+    isDarkBg?: boolean;
+    penStyle?: 'standard' | 'fountain';
+    fountainContrast?: number;
     cursorId?: PenCursorId | string;
     active?: boolean;
   } | null;
@@ -420,65 +429,51 @@ export function renderActiveLayer(
     ctx.restore();
   }
 
-  // 8. Stylus cursor overlay (hover nib ring + active contact cursor when Windows/tablet hides OS pointer)
+  // 8. Stylus nib preview (1:1 match with actual stroke size, color, opacity & nib angle across hover -> write)
   if (state.penHoverCursor) {
     const pc = state.penHoverCursor;
     const invZoom = 1 / Math.max(0.25, camera.zoom);
     const preset = getPenCursorPreset(pc.cursorId);
     const cachedImg =
       preset.id !== 'crosshair' ? getCachedStylusCursorImg(preset.id) : null;
+    const isHighlighter = pc.tool === 'highlighter';
+    const hasLiveHighlighterStroke =
+      Boolean(pc.active) && isHighlighter && state.stroke?.tool === 'highlighter';
 
-    if (pc.active) {
+    if (!hasLiveHighlighterStroke) {
       ctx.save();
-      if (cachedImg) {
-        const sizeWorld = 32 * invZoom;
-        ctx.drawImage(
-          cachedImg,
-          pc.x - preset.hotspotX * invZoom,
-          pc.y - preset.hotspotY * invZoom,
-          sizeWorld,
-          sizeWorld
-        );
+      ctx.fillStyle = pc.color;
+      ctx.globalAlpha = pc.opacity ?? (isHighlighter ? 0.35 : 1);
+      if (isHighlighter) {
+        ctx.globalCompositeOperation = pc.isDarkBg ? 'screen' : 'multiply';
+      }
+      const r = Math.max(0.25, pc.radius);
+      if (pc.penStyle === 'fountain') {
+        const ratio = getFountainNibAspectRatio(pc.fountainContrast ?? 1);
+        ctx.translate(pc.x, pc.y);
+        ctx.rotate(-Math.PI / 4);
+        ctx.scale(1, ratio);
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.fill();
       } else {
-        const arm = 10 * invZoom;
-        const gap = 2.5 * invZoom;
-        // High-contrast crosshair + nib dot visible on both chalkboard and paper
-        ctx.lineCap = 'round';
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
-        ctx.lineWidth = 3 * invZoom;
         ctx.beginPath();
-        ctx.moveTo(pc.x - arm, pc.y);
-        ctx.lineTo(pc.x - gap, pc.y);
-        ctx.moveTo(pc.x + gap, pc.y);
-        ctx.lineTo(pc.x + arm, pc.y);
-        ctx.moveTo(pc.x, pc.y - arm);
-        ctx.lineTo(pc.x, pc.y - gap);
-        ctx.moveTo(pc.x, pc.y + gap);
-        ctx.lineTo(pc.x, pc.y + arm);
-        ctx.stroke();
-
-        ctx.strokeStyle = 'rgba(15, 23, 42, 0.92)';
-        ctx.lineWidth = 1.4 * invZoom;
-        ctx.stroke();
-
-        ctx.beginPath();
-        ctx.arc(pc.x, pc.y, Math.max(2 * invZoom, Math.min(4 * invZoom, pc.radius)), 0, Math.PI * 2);
-        ctx.fillStyle = pc.color;
+        ctx.arc(pc.x, pc.y, r, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.restore();
-    } else {
-      const r = Math.max(2.5 * invZoom, pc.radius);
+    }
+
+    if (pc.active && cachedImg) {
       ctx.save();
-      ctx.beginPath();
-      ctx.arc(pc.x, pc.y, r, 0, Math.PI * 2);
-      ctx.fillStyle = pc.color;
-      ctx.globalAlpha = 0.28;
-      ctx.fill();
-      ctx.globalAlpha = 0.85;
-      ctx.strokeStyle = pc.color;
-      ctx.lineWidth = 1.4 * invZoom;
-      ctx.stroke();
+      const sizeWorld = 32 * invZoom;
+      ctx.drawImage(
+        cachedImg,
+        pc.x - preset.hotspotX * invZoom,
+        pc.y - preset.hotspotY * invZoom,
+        sizeWorld,
+        sizeWorld
+      );
       ctx.restore();
     }
   }

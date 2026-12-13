@@ -311,7 +311,7 @@ export function renderCommittedRegion(
   ctx.restore();
 }
 
-function drawCommittedBoardElement(
+export function drawCommittedBoardElement(
   ctx: CanvasRenderingContext2D,
   el: BoardElement,
   background: BackgroundConfig,

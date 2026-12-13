@@ -528,6 +528,12 @@ export type BackgroundPresetId = 'blackboard' | 'greenboard' | 'whiteboard' | 'c
 
 export type GridType = 'none' | 'ruled' | 'square' | 'dot';
 
+export interface PagePaperOverride {
+  preset: BackgroundPresetId;
+  color: string;
+  gridType: GridType;
+}
+
 export interface BackgroundConfig {
   preset: BackgroundPresetId;
   color: string;
@@ -535,6 +541,21 @@ export interface BackgroundConfig {
   gridSpacing: number; // world px (e.g., 32)
   gridOpacity: number; // 0.05..0.8
   showA4Guides: boolean;
+  pageOverrides?: Record<number, PagePaperOverride>;
+}
+
+export function resolvePageBackground(
+  background: BackgroundConfig,
+  pageIndex: number
+): BackgroundConfig {
+  const ov = background.pageOverrides?.[pageIndex];
+  if (!ov) return background;
+  return {
+    ...background,
+    preset: ov.preset,
+    color: ov.color,
+    gridType: ov.gridType,
+  };
 }
 
 export interface CameraState {

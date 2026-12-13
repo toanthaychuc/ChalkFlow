@@ -55,6 +55,32 @@ export function loadSavedCalculatorId(): VirtualCalculatorId {
 
 export const CONSTRUCTION_OPTIONS_STORAGE_KEY = 'chalkflow.constructionOptions.v1';
 export const SHORTCUTS_STORAGE_KEY = 'chalkflow.shortcuts.v1';
+export const OPEN_BOARD_TABS_STORAGE_KEY = 'chalkflow.openBoardTabs.v1';
+
+export function loadSavedOpenBoardIds(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(OPEN_BOARD_TABS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((id): id is string => typeof id === 'string' && id.trim().length > 0);
+  } catch {
+    return [];
+  }
+}
+
+export function persistOpenBoardIds(tabs: OpenBoardTab[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      OPEN_BOARD_TABS_STORAGE_KEY,
+      JSON.stringify(tabs.map((t) => t.id))
+    );
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 export function loadSavedShortcuts(): ShortcutMap {
   if (typeof window === 'undefined') return { ...DEFAULT_SHORTCUTS };
@@ -169,6 +195,7 @@ export type ToolbarPopover =
   | 'rulers'
   | 'calculator-menu'
   | 'capture-menu'
+  | 'add-page'
   | 'add-color'
   | 'zoom-menu'
   | 'laser';
@@ -196,10 +223,16 @@ export interface SheetTabMeta {
   name: string;
 }
 
+export interface OpenBoardTab {
+  id: string;
+  title: string;
+}
+
 export interface AppUIState {
   // Active board metadata (mirrored for UI; actual canvas elements live in CanvasEngine ref)
   boardId: string;
   boardTitle: string;
+  openBoards: OpenBoardTab[];
   sheetsMeta: SheetTabMeta[];
   activeSheetId: string;
   spaceMode: BoardSpaceMode;
@@ -333,6 +366,9 @@ export interface AppUIState {
     sheetsMeta?: SheetTabMeta[];
     activeSheetId?: string;
   }) => void;
+  setOpenBoards: (tabs: OpenBoardTab[]) => void;
+  removeBoardTabs: (ids: string[]) => void;
+  renameBoardTab: (id: string, title: string) => void;
   setSheetsMeta: (sheetsMeta: SheetTabMeta[], activeSheetId: string) => void;
   setPageSidebarOpen: (open: boolean | null) => void;
   setBackground: (bg: Partial<BackgroundConfig>) => void;
@@ -457,6 +493,7 @@ export interface AppUIState {
 export const useAppStore = create<AppUIState>((set, get) => ({
   boardId: '',
   boardTitle: 'Bài giảng Toán',
+  openBoards: [],
   sheetsMeta: [{ id: 'sheet_1', name: 'Sheet 1' }],
   activeSheetId: 'sheet_1',
   spaceMode: 'a4-vertical',
@@ -578,7 +615,39 @@ export const useAppStore = create<AppUIState>((set, get) => ({
   openPopover: 'none',
   settingsOpen: false,
 
-  setBoardMeta: (meta) => set(meta),
+  setBoardMeta: (meta) =>
+    set((s) => {
+      let nextOpenBoards = s.openBoards;
+      if (meta.boardId) {
+        const idx = s.openBoards.findIndex((t) => t.id === meta.boardId);
+        if (idx === -1) {
+          nextOpenBoards = [...s.openBoards, { id: meta.boardId, title: meta.boardTitle }];
+          persistOpenBoardIds(nextOpenBoards);
+        } else if (s.openBoards[idx].title !== meta.boardTitle) {
+          nextOpenBoards = s.openBoards.map((t, i) =>
+            i === idx ? { ...t, title: meta.boardTitle } : t
+          );
+        }
+      }
+      return { ...meta, openBoards: nextOpenBoards };
+    }),
+  setOpenBoards: (openBoards) => {
+    persistOpenBoardIds(openBoards);
+    set({ openBoards });
+  },
+  removeBoardTabs: (ids) =>
+    set((s) => {
+      if (ids.length === 0) return s;
+      const removeSet = new Set(ids);
+      const next = s.openBoards.filter((t) => !removeSet.has(t.id));
+      if (next.length === s.openBoards.length) return s;
+      persistOpenBoardIds(next);
+      return { openBoards: next };
+    }),
+  renameBoardTab: (id, title) =>
+    set((s) => ({
+      openBoards: s.openBoards.map((t) => (t.id === id ? { ...t, title } : t)),
+    })),
   setSheetsMeta: (sheetsMeta, activeSheetId) => set({ sheetsMeta, activeSheetId }),
   setPageSidebarOpen: (pageSidebarOpen) => set({ pageSidebarOpen }),
   setBackground: (bg) =>

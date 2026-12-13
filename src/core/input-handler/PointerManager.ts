@@ -110,6 +110,7 @@ import type { ActiveStrokePreview } from '../canvas-engine/ActiveRenderer';
 import type { CanvasEngine } from '../canvas-engine/CanvasEngine';
 import {
   appendSmoothSample,
+  FOUNTAIN_NIB_WIDTH_BOOST,
   maybeStraightenHighlighter,
   StrokeStabilizer,
 } from '../canvas-engine/StrokeSmoother';
@@ -204,6 +205,7 @@ export interface PointerControllerConfig {
   }) => void;
   onZoomChanged: (zoomPercent: number) => void;
   onShapeCommitted?: () => void;
+  onRequestToolChange?: (tool: ToolType, preserveSelection?: boolean) => void;
   onToast: (msg: string | null) => void;
   onConstructionHint: (hint: string | null) => void;
   onRequestConstructionParam: (req: {
@@ -280,6 +282,8 @@ export class PointerManager {
 
   private activePointerId: number | null = null;
   private activeMode: ActiveMode = 'none';
+  private lassoStartedByRightMouse = false;
+  private hadSelectionBeforeMarquee = false;
   private lastScreenPoint: Point = { x: 0, y: 0 };
   private cachedHostRect: { left: number; top: number } | null = null;
 
@@ -380,10 +384,7 @@ export class PointerManager {
 
     this.touchManager = new TouchGestureManager({
       onPan: (dx, dy) => {
-        this.cancelZoomAnimation();
-        this.engine.camera.panByScreenDelta(dx, dy);
-        if (this.selectedIds.size > 0) this.syncSelectionUI();
-        this.engine.invalidateAll();
+        this.panByScreenDelta(dx, dy);
       },
       onPinchZoom: (factor, cx, cy) => {
         this.cancelZoomAnimation();
@@ -394,9 +395,34 @@ export class PointerManager {
         if (this.selectedIds.size > 0) this.syncSelectionUI();
         this.engine.invalidateAll();
       },
-      onSingleTap: () => {
+      onSingleTap: (x, y) => {
+        const worldPt = this.engine.camera.screenToWorld(x, y);
+        const touchHitTol = Math.max(8, 16 / this.engine.camera.zoom);
+        const hitIds = selectElementAtPoint(this.engine.elements, worldPt, touchHitTol);
+        const pickedIds =
+          hitIds.length > 0
+            ? hitIds
+            : (() => {
+                const vertexHit = this.findGeometryVertexAtPoint(
+                  worldPt,
+                  Math.max(12, 20 / this.engine.camera.zoom)
+                );
+                return vertexHit ? [vertexHit.el.id] : [];
+              })();
+        if (pickedIds.length > 0) {
+          this.selectedIds = new Set(pickedIds);
+          this.syncSelectionUI();
+          if (this.config.getTool() !== 'lasso') {
+            this.config.onRequestToolChange?.('lasso', true);
+          }
+          this.engine.invalidateActive();
+          return true;
+        }
         if (this.selectedIds.size > 0) {
           this.clearSelection();
+          if (this.config.getTool() !== 'pen') {
+            this.config.onRequestToolChange?.('pen', false);
+          }
           this.engine.invalidateActive();
           return true;
         }
@@ -590,6 +616,18 @@ export class PointerManager {
   }
 
   public handleToolChanged(nextTool: ToolType, preserveSelection = false): void {
+    const isActiveLassoDrag =
+      preserveSelection &&
+      nextTool === 'lasso' &&
+      (this.activeMode === 'lasso-move' ||
+        this.activeMode === 'lasso-scale' ||
+        this.activeMode === 'lasso-rotate' ||
+        this.activeMode === 'geo-vertex-drag' ||
+        this.activeMode === 'rect-select' ||
+        this.activeMode === 'lasso-draw');
+    if (isActiveLassoDrag) {
+      return;
+    }
     this.pendingPenContacts.clear();
     this.touchManager.reset();
     this.lastConstructHoverKey = '';
@@ -3005,7 +3043,7 @@ export class PointerManager {
     }
 
     if (tool === 'lasso') {
-      this.handleLassoDown(worldPt);
+      this.handleLassoDown(worldPt, isRightMouseSelect);
       this.syncActiveDragCursor(host);
       return;
     }
@@ -4409,6 +4447,13 @@ export class PointerManager {
     this.engine.invalidateAll();
   }
 
+  public panByScreenDelta(dx: number, dy: number): void {
+    this.cancelZoomAnimation();
+    this.engine.camera.panByScreenDelta(dx, dy);
+    if (this.selectedIds.size > 0) this.syncSelectionUI();
+    this.engine.invalidateAll();
+  }
+
   public cancelZoomAnimation(): void {
     if (this.zoomAnimHandle !== null) {
       this.zoomAnimHandle.cancel();
@@ -5399,12 +5444,30 @@ export class PointerManager {
     return false;
   }
 
-  private handleLassoDown(worldPt: Point): void {
+  private handleLassoDown(worldPt: Point, isRightMouseSelect = false): void {
     this.engine.activeOverlay.eraserCursor = null;
     this.engine.activeOverlay.snapIndicator = null;
+    this.lassoStartedByRightMouse = isRightMouseSelect;
+    const hadSelection = this.selectedIds.size > 0;
+    this.hadSelectionBeforeMarquee = false;
 
     // 1. Check vertex/rim/bbox handles of current selection
     if (this.tryBeginSelectedHandleEdit(worldPt, true)) {
+      if (isRightMouseSelect && this.config.getTool() !== 'lasso') {
+        this.config.onRequestToolChange?.('lasso', true);
+      }
+      return;
+    }
+
+    // Left-click / stylus tap outside active selection clears it and returns to pen tool
+    if (hadSelection && !isRightMouseSelect) {
+      this.clearSelection();
+      this.activeMode = 'none';
+      this.lassoStartedByRightMouse = false;
+      this.engine.invalidateActive();
+      if (this.config.getTool() !== 'pen') {
+        this.config.onRequestToolChange?.('pen', false);
+      }
       return;
     }
 
@@ -5414,21 +5477,27 @@ export class PointerManager {
       this.selectedIds = new Set([vertexHit.el.id]);
       this.beginVertexDrag(vertexHit.el, vertexHit.vertexId);
       this.syncSelectionUI();
+      if (isRightMouseSelect && this.config.getTool() !== 'lasso') {
+        this.config.onRequestToolChange?.('lasso', true);
+      }
       this.engine.invalidateActive();
       return;
     }
 
-    // 2b. Direct-click inside inserted block elements selects & drags in 1 gesture
+    // 2b. Direct-click inside inserted block elements (or right-click on any selectable element) selects & drags in 1 gesture
     const hitIds = selectElementAtPoint(this.engine.elements, worldPt);
     if (hitIds.length > 0) {
       const hitEl = this.engine.elements.find((el) => el.id === hitIds[0]);
-      if (this.isDirectDraggableBlock(hitEl)) {
+      if (this.isDirectDraggableBlock(hitEl) || (isRightMouseSelect && hitEl && !hitEl.locked)) {
         this.selectedIds = new Set(hitIds);
         this.syncSelectionUI();
         const box = getSelectionBBox(this.engine.elements, this.selectedIds);
         if (box) {
           this.activeMode = 'lasso-move';
           this.beginSelectionTransform(box, worldPt);
+          if (isRightMouseSelect && this.config.getTool() !== 'lasso') {
+            this.config.onRequestToolChange?.('lasso', true);
+          }
           this.engine.invalidateActive();
           return;
         }
@@ -5437,6 +5506,7 @@ export class PointerManager {
 
     // 3. Start new selection (rectangular marquee or freehand lasso)
     this.clearSelection();
+    this.hadSelectionBeforeMarquee = hadSelection;
     if (this.config.getSelectMode() === 'rect') {
       this.activeMode = 'rect-select';
       this.rectSelectStart = worldPt;
@@ -5696,7 +5766,18 @@ export class PointerManager {
     }
 
     this.selectedIds = new Set(ids);
+    const shouldSwitchToLasso =
+      this.lassoStartedByRightMouse && ids.length > 0 && this.config.getTool() !== 'lasso';
+    const shouldReturnToPen =
+      ids.length === 0 && this.hadSelectionBeforeMarquee && this.config.getTool() !== 'pen';
+    this.lassoStartedByRightMouse = false;
+    this.hadSelectionBeforeMarquee = false;
     this.syncSelectionUI();
+    if (shouldSwitchToLasso) {
+      this.config.onRequestToolChange?.('lasso', true);
+    } else if (shouldReturnToPen) {
+      this.config.onRequestToolChange?.('pen', false);
+    }
     this.engine.invalidateActive();
   }
 
@@ -5716,7 +5797,18 @@ export class PointerManager {
     }
 
     this.selectedIds = new Set(ids);
+    const shouldSwitchToLasso =
+      this.lassoStartedByRightMouse && ids.length > 0 && this.config.getTool() !== 'lasso';
+    const shouldReturnToPen =
+      ids.length === 0 && this.hadSelectionBeforeMarquee && this.config.getTool() !== 'pen';
+    this.lassoStartedByRightMouse = false;
+    this.hadSelectionBeforeMarquee = false;
     this.syncSelectionUI();
+    if (shouldSwitchToLasso) {
+      this.config.onRequestToolChange?.('lasso', true);
+    } else if (shouldReturnToPen) {
+      this.config.onRequestToolChange?.('pen', false);
+    }
     this.engine.invalidateActive();
   }
 
@@ -5814,17 +5906,32 @@ export class PointerManager {
     toolOverride?: ToolType
   ): void {
     if (pointerType !== 'pen') return;
+    const cursorStyle = this.config.getPenCursorStyle?.() ?? 'crosshair';
+    if (cursorStyle === 'none') {
+      this.engine.activeOverlay.penHoverCursor = null;
+      return;
+    }
     const curTool = toolOverride ?? this.config.getTool();
     if (curTool === 'eraser' && active) {
       this.engine.activeOverlay.penHoverCursor = null;
       return;
     }
+    const penStyle: PenNibStyle =
+      curTool === 'pen' ? (this.config.getPenStyle?.() ?? 'standard') : 'standard';
+    const fountainContrast =
+      curTool === 'pen' && penStyle === 'fountain'
+        ? (this.config.getFountainContrast?.() ?? 1)
+        : undefined;
+    const isDarkBg = BACKGROUND_PRESETS[this.engine.background.preset]?.isDark ?? true;
     const radius =
       curTool === 'highlighter'
-        ? Math.max(4, this.config.getHighlighterSize() * 0.35) / this.engine.camera.zoom
+        ? this.config.getHighlighterSize() * 0.5
         : curTool === 'laser'
           ? 5 / this.engine.camera.zoom
-          : Math.max(2, this.config.getPenSize() * 0.5) / this.engine.camera.zoom;
+          : (penStyle === 'fountain'
+              ? this.config.getPenSize() + FOUNTAIN_NIB_WIDTH_BOOST
+              : this.config.getPenSize()) * 0.5;
+    const opacity = curTool === 'highlighter' ? 0.35 : 1;
     const color =
       overrideColor ??
       (curTool === 'highlighter'
@@ -5837,7 +5944,12 @@ export class PointerManager {
       y: worldPt.y,
       color,
       radius,
-      cursorId: this.config.getPenCursorStyle?.() ?? 'crosshair',
+      tool: curTool,
+      opacity,
+      isDarkBg,
+      penStyle,
+      fountainContrast,
+      cursorId: cursorStyle,
       active,
     };
   }

@@ -385,7 +385,7 @@ export const ExamTexSidePanel: React.FC<ExamTexSidePanelProps> = ({
       data-chalkflow-ui="true"
       onPointerDown={(e) => e.stopPropagation()}
       style={getSlideMotionStyle('right', visible, targetFps)}
-      className={`fixed right-0 top-12 bottom-0 z-30 flex w-[450px] max-w-[46vw] flex-col border-l shadow-2xl ${panelClass}`}
+      className={`fixed right-0 top-[84px] bottom-0 z-30 flex w-[450px] max-w-[46vw] flex-col border-l shadow-2xl ${panelClass}`}
     >
       {/* Header */}
       <div className="flex items-center justify-between border-b border-current/12 px-3.5 py-2.5">
