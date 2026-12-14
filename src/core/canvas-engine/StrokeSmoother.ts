@@ -688,12 +688,264 @@ export function renderFountainStroke(
   ctx.restore();
 }
 
+export function buildHighlighterCenterlinePoints(
+  points: StrokePoint[],
+  size: number,
+  isComplete: boolean
+): StrokePoint[] {
+  return points.length <= 2
+    ? points
+    : prepareCleanStrokePoints(
+        points,
+        size,
+        isComplete,
+        2,
+        clamp(size * 0.14, 1.8, 3.8)
+      );
+}
+
+/**
+ * Converts a cleaned highlighter centerline into fine capsule polyline points so every
+ * individual straight capsule can be unioned cleanly without CoreGraphics thick-Bezier
+ * self-intersection artifacts on iPadOS.
+ */
+export function sampleHighlighterCapsulePoints(
+  cleanPoints: Point[],
+  size: number,
+  straightened = false
+): Point[] {
+  if (cleanPoints.length <= 2 || straightened) {
+    return cleanPoints.map((p) => ({ x: p.x, y: p.y }));
+  }
+
+  const out: Point[] = [];
+  const stepTarget = clamp(size * 0.16, 2.2, 4.5);
+  let curX = cleanPoints[0].x;
+  let curY = cleanPoints[0].y;
+
+  const pushUnique = (x: number, y: number) => {
+    const prev = out[out.length - 1];
+    if (!prev || Math.hypot(x - prev.x, y - prev.y) >= 0.25) {
+      out.push({ x, y });
+    }
+  };
+
+  traceCrispCenterline(
+    {
+      moveTo: (x, y) => {
+        curX = x;
+        curY = y;
+        pushUnique(x, y);
+      },
+      lineTo: (x, y) => {
+        curX = x;
+        curY = y;
+        pushUnique(x, y);
+      },
+      quadraticCurveTo: (cx, cy, x, y) => {
+        const spanLen = Math.hypot(cx - curX, cy - curY) + Math.hypot(x - cx, y - cy);
+        const steps = clamp(Math.ceil(spanLen / stepTarget), 2, 6);
+        for (let s = 1; s <= steps; s++) {
+          const t = s / steps;
+          const inv = 1 - t;
+          const px = inv * inv * curX + 2 * inv * t * cx + t * t * x;
+          const py = inv * inv * curY + 2 * inv * t * cy + t * t * y;
+          pushUnique(px, py);
+        }
+        curX = x;
+        curY = y;
+      },
+    },
+    cleanPoints,
+    straightened
+  );
+
+  if (out.length === 0) {
+    return [{ x: cleanPoints[0].x, y: cleanPoints[0].y }];
+  }
+  return out;
+}
+
+let highlighterScratchCanvas: HTMLCanvasElement | null = null;
+let highlighterScratchCtx: CanvasRenderingContext2D | null = null;
+
+function getHighlighterScratchSurface(
+  minW: number,
+  minH: number
+): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null {
+  if (typeof document === 'undefined') return null;
+  if (!highlighterScratchCanvas) {
+    highlighterScratchCanvas = document.createElement('canvas');
+    highlighterScratchCtx = highlighterScratchCanvas.getContext('2d');
+  }
+  if (!highlighterScratchCanvas || !highlighterScratchCtx) return null;
+  if (highlighterScratchCanvas.width < minW) {
+    highlighterScratchCanvas.width = minW;
+  }
+  if (highlighterScratchCanvas.height < minH) {
+    highlighterScratchCanvas.height = minH;
+  }
+  return { canvas: highlighterScratchCanvas, ctx: highlighterScratchCtx };
+}
+
+/**
+ * Renders a uniform-opacity highlighter stroke that is immune to iPadOS CoreGraphics
+ * thick-curve self-intersection cutouts by unioning convex round-capped capsules at full
+ * opacity on an offscreen surface before compositing once with the highlighter blend mode.
+ */
+export function renderHighlighterStroke(
+  ctx: CanvasRenderingContext2D,
+  points: StrokePoint[],
+  size: number,
+  color: string,
+  opacity: number,
+  isDarkBg: boolean,
+  straightened = false,
+  isComplete = true,
+  cachedPath?: Path2D | null
+): void {
+  if (points.length === 0) return;
+
+  const clean = buildHighlighterCenterlinePoints(points, size, isComplete);
+  const blendOp: GlobalCompositeOperation = isDarkBg ? 'screen' : 'multiply';
+
+  if ((straightened && clean.length === 2) || clean.length <= 2) {
+    ctx.save();
+    ctx.globalAlpha = opacity;
+    ctx.globalCompositeOperation = blendOp;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = size;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(clean[0].x, clean[0].y);
+    if (clean.length === 1) {
+      ctx.lineTo(clean[0].x + 0.05, clean[0].y + 0.05);
+    } else {
+      ctx.lineTo(clean[1].x, clean[1].y);
+    }
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  const capsulePts = sampleHighlighterCapsulePoints(clean, size, straightened);
+  const dstW = ctx.canvas?.width ?? 0;
+  const dstH = ctx.canvas?.height ?? 0;
+
+  if (
+    typeof ctx.getTransform === 'function' &&
+    typeof ctx.drawImage === 'function' &&
+    dstW > 0 &&
+    dstH > 0
+  ) {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (let i = 0; i < capsulePts.length; i++) {
+      const p = capsulePts[i];
+      if (p.x < minX) minX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y > maxY) maxY = p.y;
+    }
+    const pad = size * 0.65 + 2;
+    minX -= pad;
+    minY -= pad;
+    maxX += pad;
+    maxY += pad;
+
+    const m = ctx.getTransform();
+    const mapX = (wx: number, wy: number) => m.a * wx + m.c * wy + m.e;
+    const mapY = (wx: number, wy: number) => m.b * wx + m.d * wy + m.f;
+    const cxs = [
+      mapX(minX, minY),
+      mapX(maxX, minY),
+      mapX(minX, maxY),
+      mapX(maxX, maxY),
+    ];
+    const cys = [
+      mapY(minX, minY),
+      mapY(maxX, minY),
+      mapY(minX, maxY),
+      mapY(maxX, maxY),
+    ];
+    const pxMinX = Math.max(0, Math.floor(Math.min(...cxs)));
+    const pxMinY = Math.max(0, Math.floor(Math.min(...cys)));
+    const pxMaxX = Math.min(dstW, Math.ceil(Math.max(...cxs)));
+    const pxMaxY = Math.min(dstH, Math.ceil(Math.max(...cys)));
+    const pw = pxMaxX - pxMinX;
+    const ph = pxMaxY - pxMinY;
+
+    if (pw <= 0 || ph <= 0) return;
+
+    const surface = getHighlighterScratchSurface(pw, ph);
+    if (surface) {
+      const { canvas: scratchCanvas, ctx: sctx } = surface;
+      sctx.save();
+      sctx.setTransform(1, 0, 0, 1, 0, 0);
+      sctx.clearRect(0, 0, pw, ph);
+      sctx.setTransform(m.a, m.b, m.c, m.d, m.e - pxMinX, m.f - pxMinY);
+      sctx.globalAlpha = 1;
+      sctx.globalCompositeOperation = 'source-over';
+      sctx.strokeStyle = color;
+      sctx.lineWidth = size;
+      sctx.lineCap = 'round';
+      sctx.lineJoin = 'round';
+      if (capsulePts.length === 1) {
+        sctx.beginPath();
+        sctx.moveTo(capsulePts[0].x, capsulePts[0].y);
+        sctx.lineTo(capsulePts[0].x + 0.05, capsulePts[0].y + 0.05);
+        sctx.stroke();
+      } else {
+        for (let i = 0; i < capsulePts.length - 1; i++) {
+          sctx.beginPath();
+          sctx.moveTo(capsulePts[i].x, capsulePts[i].y);
+          sctx.lineTo(capsulePts[i + 1].x, capsulePts[i + 1].y);
+          sctx.stroke();
+        }
+      }
+      sctx.restore();
+
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalAlpha = opacity;
+      ctx.globalCompositeOperation = blendOp;
+      ctx.drawImage(scratchCanvas, 0, 0, pw, ph, pxMinX, pxMinY, pw, ph);
+      ctx.restore();
+      return;
+    }
+  }
+
+  // Headless / fallback path
+  ctx.save();
+  ctx.globalAlpha = opacity;
+  ctx.globalCompositeOperation = blendOp;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = size;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  if (cachedPath) {
+    ctx.stroke(cachedPath);
+  } else {
+    ctx.beginPath();
+    traceCrispCenterline(ctx, clean, straightened);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 /**
  * Builds the cached Path2D for any committed StrokeElement.
  */
 export function buildStrokeElementPath2D(el: StrokeElement): Path2D | null {
   if (el.points.length === 0) return null;
-  if (el.tool === 'highlighter' || el.dashed) {
+  if (el.tool === 'highlighter') {
+    const clean = buildHighlighterCenterlinePoints(el.points, el.size, true);
+    return buildPolylinePath2D(clean, Boolean(el.straightened));
+  }
+  if (el.dashed) {
     return buildPolylinePath2D(el.points, Boolean(el.straightened));
   }
   if (el.penStyle === 'fountain') {

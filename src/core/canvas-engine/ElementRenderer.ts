@@ -29,6 +29,7 @@ import {
   drawPolygonPath,
   getFreehandPolygon,
   renderFountainStroke,
+  renderHighlighterStroke,
   shouldUseUniformVectorStroke,
   traceCrispCenterline,
 } from './StrokeSmoother';
@@ -131,6 +132,29 @@ export class ImageBitmapCache {
   }
 }
 
+export type ElementRenderBand = 'underlay' | 'highlighter' | 'foreground';
+export type ElementLayerFilter = ElementRenderBand | 'all';
+
+export function getElementRenderBand(el: BoardElement): ElementRenderBand {
+  if (el.type === 'image') return 'underlay';
+  if (el.type === 'stroke' && el.tool === 'highlighter') return 'highlighter';
+  return 'foreground';
+}
+
+export function sortElementsByRenderBand(elements: BoardElement[]): BoardElement[] {
+  const underlay: BoardElement[] = [];
+  const highlighter: BoardElement[] = [];
+  const foreground: BoardElement[] = [];
+  for (let i = 0; i < elements.length; i++) {
+    const el = elements[i];
+    const band = getElementRenderBand(el);
+    if (band === 'underlay') underlay.push(el);
+    else if (band === 'highlighter') highlighter.push(el);
+    else foreground.push(el);
+  }
+  return [...underlay, ...highlighter, ...foreground];
+}
+
 export function renderCommittedLayer(
   ctx: CanvasRenderingContext2D,
   camera: Camera,
@@ -140,7 +164,8 @@ export function renderCommittedLayer(
   onRequestAsset: (assetId: string, filterMode: ImageFilterMode) => void,
   dprX: number,
   dprY = dprX,
-  onRequestPdfElement?: (el: ImageElement, tierMaxPx: number) => void
+  onRequestPdfElement?: (el: ImageElement, tierMaxPx: number) => void,
+  layerFilter: ElementLayerFilter = 'all'
 ): void {
   const width = camera.viewportWidth;
   const height = camera.viewportHeight;
@@ -165,8 +190,12 @@ export function renderCommittedLayer(
     ctx.clip();
   }
 
-  for (let i = 0; i < elements.length; i++) {
-    const el = elements[i];
+  const ordered =
+    layerFilter === 'all' ? sortElementsByRenderBand(elements) : elements;
+
+  for (let i = 0; i < ordered.length; i++) {
+    const el = ordered[i];
+    if (layerFilter !== 'all' && getElementRenderBand(el) !== layerFilter) continue;
     if (!bboxesIntersect(el.bbox, visibleBox)) continue;
     drawCommittedBoardElement(
       ctx,
@@ -245,7 +274,8 @@ export function renderCommittedRegion(
   dirtyWorldBox: BBox,
   dprX: number,
   dprY = dprX,
-  onRequestPdfElement?: (el: ImageElement, tierMaxPx: number) => void
+  onRequestPdfElement?: (el: ImageElement, tierMaxPx: number) => void,
+  layerFilter: ElementLayerFilter = 'all'
 ): void {
   const tl = camera.worldToScreen(dirtyWorldBox.minX, dirtyWorldBox.minY);
   const br = camera.worldToScreen(dirtyWorldBox.maxX, dirtyWorldBox.maxY);
@@ -293,8 +323,12 @@ export function renderCommittedRegion(
     ctx.clip();
   }
 
-  for (let i = 0; i < elements.length; i++) {
-    const el = elements[i];
+  const ordered =
+    layerFilter === 'all' ? sortElementsByRenderBand(elements) : elements;
+
+  for (let i = 0; i < ordered.length; i++) {
+    const el = ordered[i];
+    if (layerFilter !== 'all' && getElementRenderBand(el) !== layerFilter) continue;
     if (!bboxesIntersect(el.bbox, queryBox)) continue;
     drawCommittedBoardElement(
       ctx,
@@ -372,34 +406,17 @@ export function renderStrokeElement(
   const cachedPath = getCachedStrokePath(el);
 
   if (el.tool === 'highlighter') {
-    ctx.save();
-    ctx.globalAlpha = el.opacity;
-    ctx.globalCompositeOperation = isDarkBg ? 'screen' : 'multiply';
-    ctx.strokeStyle = el.color;
-    ctx.lineWidth = el.size;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    if (cachedPath) {
-      ctx.stroke(cachedPath);
-    } else {
-      ctx.beginPath();
-      ctx.moveTo(el.points[0].x, el.points[0].y);
-      if (el.points.length === 1) {
-        ctx.lineTo(el.points[0].x + 0.1, el.points[0].y + 0.1);
-      } else if (el.straightened && el.points.length === 2) {
-        ctx.lineTo(el.points[1].x, el.points[1].y);
-      } else {
-        for (let i = 1; i < el.points.length - 1; i++) {
-          const midX = (el.points[i].x + el.points[i + 1].x) / 2;
-          const midY = (el.points[i].y + el.points[i + 1].y) / 2;
-          ctx.quadraticCurveTo(el.points[i].x, el.points[i].y, midX, midY);
-        }
-        const last = el.points[el.points.length - 1];
-        ctx.lineTo(last.x, last.y);
-      }
-      ctx.stroke();
-    }
-    ctx.restore();
+    renderHighlighterStroke(
+      ctx,
+      el.points,
+      el.size,
+      el.color,
+      el.opacity,
+      isDarkBg,
+      Boolean(el.straightened),
+      true,
+      cachedPath
+    );
     return;
   }
 

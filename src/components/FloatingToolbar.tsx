@@ -102,6 +102,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
     highlighterSlots,
     addHighlighterColor,
     removeHighlighterColor,
+    resetHighlighterColors,
     highlighterSize,
     setHighlighterSize,
     eraserMode,
@@ -1602,8 +1603,19 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
 
               {currentPalette.length > 1 && (
                 <div className="border-t border-current/10 pt-2">
-                  <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider opacity-60">
-                    {isHl ? 'Bảng màu Highlight' : 'Bảng màu Bút'} ({currentPalette.length})
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider opacity-60">
+                      {isHl ? 'Bảng màu Highlight' : 'Bảng màu Bút'} ({currentPalette.length})
+                    </span>
+                    {isHl && currentPalette.length > 5 && (
+                      <button
+                        type="button"
+                        onClick={resetHighlighterColors}
+                        className="rounded px-1.5 py-0.5 text-[10px] font-semibold text-[#881337] hover:bg-[#881337]/10"
+                      >
+                        Mặc định
+                      </button>
+                    )}
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {currentPalette.map((slot) => (

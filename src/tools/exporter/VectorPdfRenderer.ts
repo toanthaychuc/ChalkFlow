@@ -20,8 +20,10 @@ import {
   type StrokeElement,
   type VariationTableElement,
 } from '../../types/scene';
+import { sortElementsByRenderBand } from '../../core/canvas-engine/ElementRenderer';
 import {
   buildCrispCenterlinePoints,
+  buildHighlighterCenterlinePoints,
   getFreehandPolygon,
   shouldUseUniformVectorStroke,
   traceCrispCenterline,
@@ -380,7 +382,8 @@ export async function renderBoardPageToVectorPdf(params: {
     (count, item) => (item.type === 'image' && item.pdfSource ? count + 1 : count),
     0
   );
-  for (const el of elements) {
+  const orderedElements = sortElementsByRenderBand(elements);
+  for (const el of orderedElements) {
     if (skipElementIds?.has(el.id)) continue;
     if (!bboxesIntersect(el.bbox, region)) continue;
 
@@ -491,9 +494,12 @@ function renderStrokeToPdf(ctx: VectorPageRenderContext, el: StrokeElement): voi
         doc.setLineDashPattern([], 0);
       }
 
-      const pts = isUniformStroke
-        ? buildCrispCenterlinePoints(el.points, el.size, true)
-        : el.points;
+      const pts =
+        el.tool === 'highlighter'
+          ? buildHighlighterCenterlinePoints(el.points, el.size, true)
+          : isUniformStroke
+            ? buildCrispCenterlinePoints(el.points, el.size, true)
+            : el.points;
       let curX = tx(pts[0].x);
       let curY = ty(pts[0].y);
       traceCrispCenterline(

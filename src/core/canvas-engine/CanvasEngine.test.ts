@@ -250,4 +250,141 @@ describe('CanvasEngine target FPS pacing', () => {
       gridSpacing: 32,
     });
   });
+
+  it('keeps live and committed highlighters routed underneath pen and geometry foreground layers', async () => {
+    const { sortElementsByRenderBand } = await import('./ElementRenderer');
+    const { engine, stepFrame } = createEngineWithFakeRaf();
+
+    const makeMockCanvas = () => {
+      const stroke = vi.fn();
+      const clearRect = vi.fn();
+      const translate = vi.fn();
+      const scale = vi.fn();
+      const noop = vi.fn();
+      const ctx = new Proxy(
+        {
+          stroke,
+          clearRect,
+          translate,
+          scale,
+          measureText: vi.fn(() => ({ width: 20 })),
+        } as Record<string, unknown>,
+        {
+          get(target, prop) {
+            if (prop in target) return target[prop as string];
+            return noop;
+          },
+        }
+      ) as unknown as CanvasRenderingContext2D;
+      const canvas = {
+        width: 800,
+        height: 600,
+        getContext: () => ctx,
+      } as unknown as HTMLCanvasElement;
+      return { canvas, stroke, clearRect, translate, scale };
+    };
+
+    const bg = makeMockCanvas();
+    const underlay = makeMockCanvas();
+    const commHl = makeMockCanvas();
+    const actHl = makeMockCanvas();
+    const commInk = makeMockCanvas();
+    const actInk = makeMockCanvas();
+
+    engine.camera.applyState({ x: 120, y: 80, zoom: 1.5 });
+    engine.mount(bg.canvas, commInk.canvas, actInk.canvas, {
+      underlayCanvas: underlay.canvas,
+      committedHighlightCanvas: commHl.canvas,
+      activeHighlightCanvas: actHl.canvas,
+    });
+    stepFrame(100);
+
+    // 1. Live highlighter draws onto activeHighlightCanvas once per camera transform (no double translate/scale)
+    const actHlStrokesBefore = actHl.stroke.mock.calls.length;
+    const actHlTranslatesBefore = actHl.translate.mock.calls.length;
+    const actInkStrokesBefore = actInk.stroke.mock.calls.length;
+    engine.activeOverlay.stroke = {
+      tool: 'highlighter',
+      points: [
+        { x: 150, y: 120, pressure: 0.5 },
+        { x: 260, y: 120, pressure: 0.5 },
+      ],
+      color: '#fde047',
+      size: 24,
+      opacity: 0.55,
+      dashed: false,
+      pressureEnabled: false,
+      isDarkBg: false,
+    };
+    engine.invalidateActiveImmediate();
+    expect(actHl.stroke.mock.calls.length).toBeGreaterThan(actHlStrokesBefore);
+    expect(actHl.translate.mock.calls.length - actHlTranslatesBefore).toBe(1);
+    expect(actInk.stroke.mock.calls.length).toBe(actInkStrokesBefore);
+
+    // 2. Committing a highlighter stamps onto committedHighlightCanvas; committing a pen stamps onto committedInk
+    const commHlBefore = commHl.stroke.mock.calls.length;
+    const commInkBefore = commInk.stroke.mock.calls.length;
+    engine.appendCommittedElement({
+      id: 'hl-1',
+      type: 'stroke',
+      tool: 'highlighter',
+      zIndex: 5,
+      points: [
+        { x: 100, y: 120, pressure: 0.5 },
+        { x: 220, y: 120, pressure: 0.5 },
+      ],
+      color: '#fde047',
+      size: 24,
+      opacity: 0.55,
+      dashed: false,
+      pressureEnabled: false,
+      bbox: { minX: 88, minY: 108, maxX: 232, maxY: 132 },
+    });
+    expect(commHl.stroke.mock.calls.length).toBeGreaterThan(commHlBefore);
+    expect(commInk.stroke.mock.calls.length).toBe(commInkBefore);
+
+    // 3. Band sorting orders images -> highlighters -> foreground strokes/geometry
+    const sorted = sortElementsByRenderBand([
+      {
+        id: 'pen-1',
+        type: 'stroke',
+        tool: 'pen',
+        zIndex: 1,
+        points: [{ x: 0, y: 0, pressure: 0.5 }],
+        color: '#000',
+        size: 3,
+        opacity: 1,
+        dashed: false,
+        pressureEnabled: false,
+        bbox: { minX: 0, minY: 0, maxX: 10, maxY: 10 },
+      },
+      {
+        id: 'hl-2',
+        type: 'stroke',
+        tool: 'highlighter',
+        zIndex: 2,
+        points: [{ x: 0, y: 0, pressure: 0.5 }],
+        color: '#fde047',
+        size: 24,
+        opacity: 0.55,
+        dashed: false,
+        pressureEnabled: false,
+        bbox: { minX: 0, minY: 0, maxX: 20, maxY: 20 },
+      },
+      {
+        id: 'img-1',
+        type: 'image',
+        zIndex: 3,
+        assetId: 'ast-1',
+        x: 0,
+        y: 0,
+        width: 100,
+        height: 100,
+        rotation: 0,
+        filterMode: 'original',
+        bbox: { minX: 0, minY: 0, maxX: 100, maxY: 100 },
+      },
+    ]);
+    expect(sorted.map((el) => el.id)).toEqual(['img-1', 'hl-2', 'pen-1']);
+  });
 });

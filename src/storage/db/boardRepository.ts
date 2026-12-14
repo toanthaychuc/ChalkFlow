@@ -88,6 +88,7 @@ export function createDefaultSettings(): AppSettingsRecord {
     targetFps: 120,
     highlighterStraighten: true,
     highlighterSize: 24,
+    highlighterOpacity: 0.55,
     highlighterColor: '#fde047',
     highlighterColors: DEFAULT_HIGHLIGHTER_SLOTS,
     eraserRadius: 16,

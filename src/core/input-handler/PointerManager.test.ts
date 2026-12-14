@@ -1990,24 +1990,38 @@ describe('PointerManager simultaneous multi-pen writing', () => {
     expect(engine.activeOverlay.penHoverCursor?.active).toBe(true);
     dispatch('pointerup', 512, 320, 300, 'pen', { buttons: 0, pressure: 0 });
 
-    // Highlighter 24pt -> hover radius is 12 world units (24pt diameter) with highlighter color & 0.35 opacity
+    // Highlighter 24pt -> hover radius is 12 world units (24pt diameter) with highlighter color & 0.55 opacity
     setTool('highlighter');
     dispatch('pointermove', 513, 350, 300, 'pen', { buttons: 0, pressure: 0 });
     expect(engine.activeOverlay.penHoverCursor).toMatchObject({
       color: '#fde047',
       radius: 12,
-      opacity: 0.35,
+      opacity: 0.55,
       tool: 'highlighter',
       active: false,
     });
 
-    // When penCursorStyle is 'none' (iPad mode), no stylus hover/write overlay cursor is rendered
+    // When penCursorStyle is 'none' (Tablet mode), the nib head remains continuously visible from hover through touchdown without switching to a mouse cursor icon
     setTool('pen');
     setPenCursorStyle('none');
     dispatch('pointermove', 514, 360, 300, 'pen', { buttons: 0, pressure: 0 });
-    expect(engine.activeOverlay.penHoverCursor).toBeNull();
+    expect(engine.activeOverlay.penHoverCursor).toMatchObject({
+      cursorId: 'none',
+      color: '#2563eb',
+      radius: 1,
+      opacity: 1,
+      tool: 'pen',
+      active: false,
+    });
     dispatch('pointerdown', 515, 360, 300, 'pen', { buttons: 1, pressure: 0.5 });
-    expect(engine.activeOverlay.penHoverCursor).toBeNull();
+    expect(engine.activeOverlay.penHoverCursor).toMatchObject({
+      cursorId: 'none',
+      color: '#2563eb',
+      radius: 1,
+      opacity: 1,
+      tool: 'pen',
+      active: true,
+    });
     dispatch('pointerup', 515, 360, 300, 'pen', { buttons: 0, pressure: 0 });
 
     detach();

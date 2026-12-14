@@ -42,6 +42,7 @@ import {
   getFountainNibAspectRatio,
   getFreehandPolygon,
   renderFountainStroke,
+  renderHighlighterStroke,
   shouldUseUniformVectorStroke,
   traceCrispCenterline,
 } from './StrokeSmoother';
@@ -198,6 +199,22 @@ export interface ActiveOverlayState {
   laser: LaserEngine | null;
 }
 
+export type ActiveRenderLayerFilter = 'all' | 'highlighter-only' | 'non-highlighter';
+
+export function hasActiveHighlighterOverlayContent(state: ActiveOverlayState): boolean {
+  if (state.stroke && state.stroke.points.length > 0 && state.stroke.tool === 'highlighter') {
+    return true;
+  }
+  if (state.extraStrokes) {
+    for (let i = 0; i < state.extraStrokes.length; i++) {
+      if (state.extraStrokes[i].points.length > 0 && state.extraStrokes[i].tool === 'highlighter') {
+        return true;
+      }
+    }
+  }
+  return Boolean(state.penHoverCursor && state.penHoverCursor.tool === 'highlighter');
+}
+
 export function renderActiveLayer(
   ctx: CanvasRenderingContext2D,
   camera: Camera,
@@ -206,7 +223,8 @@ export function renderActiveLayer(
   dprY = dprX,
   clipToA4 = false,
   dirtyTracker?: ActiveDirtyTracker,
-  forceFullClear = false
+  forceFullClear = false,
+  layerFilter: ActiveRenderLayerFilter = 'all'
 ): void {
   const width = camera.viewportWidth;
   const height = camera.viewportHeight;
@@ -273,13 +291,53 @@ export function renderActiveLayer(
     ctx.clip();
   }
 
+  if (layerFilter === 'highlighter-only') {
+    if (state.stroke && state.stroke.points.length > 0 && state.stroke.tool === 'highlighter') {
+      renderLiveStrokePreview(ctx, state.stroke);
+    }
+    if (state.extraStrokes && state.extraStrokes.length > 0) {
+      for (const extra of state.extraStrokes) {
+        if (extra.points.length > 0 && extra.tool === 'highlighter') {
+          renderLiveStrokePreview(ctx, extra);
+        }
+      }
+    }
+    if (clipToA4) {
+      ctx.restore();
+    }
+    if (
+      state.penHoverCursor &&
+      state.penHoverCursor.tool === 'highlighter' &&
+      !(Boolean(state.penHoverCursor.active) && state.stroke?.tool === 'highlighter')
+    ) {
+      const pc = state.penHoverCursor;
+      ctx.save();
+      ctx.fillStyle = pc.color;
+      ctx.globalAlpha = pc.opacity ?? 0.55;
+      ctx.globalCompositeOperation = pc.isDarkBg ? 'screen' : 'multiply';
+      ctx.beginPath();
+      ctx.arc(pc.x, pc.y, Math.max(0.25, pc.radius), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
+    return;
+  }
+
   // 1. Live in-progress strokes (single or multiple simultaneous student pens)
-  if (state.stroke && state.stroke.points.length > 0) {
+  if (
+    state.stroke &&
+    state.stroke.points.length > 0 &&
+    (layerFilter === 'all' || state.stroke.tool !== 'highlighter')
+  ) {
     renderLiveStrokePreview(ctx, state.stroke);
   }
   if (state.extraStrokes && state.extraStrokes.length > 0) {
     for (const extra of state.extraStrokes) {
-      if (extra.points.length > 0) {
+      if (
+        extra.points.length > 0 &&
+        (layerFilter === 'all' || extra.tool !== 'highlighter')
+      ) {
         renderLiveStrokePreview(ctx, extra);
       }
     }
@@ -430,12 +488,17 @@ export function renderActiveLayer(
   }
 
   // 8. Stylus nib preview (1:1 match with actual stroke size, color, opacity & nib angle across hover -> write)
-  if (state.penHoverCursor) {
+  if (
+    state.penHoverCursor &&
+    (layerFilter === 'all' || state.penHoverCursor.tool !== 'highlighter')
+  ) {
     const pc = state.penHoverCursor;
     const invZoom = 1 / Math.max(0.25, camera.zoom);
     const preset = getPenCursorPreset(pc.cursorId);
     const cachedImg =
-      preset.id !== 'crosshair' ? getCachedStylusCursorImg(preset.id) : null;
+      preset.id !== 'crosshair' && preset.id !== 'none'
+        ? getCachedStylusCursorImg(preset.id)
+        : null;
     const isHighlighter = pc.tool === 'highlighter';
     const hasLiveHighlighterStroke =
       Boolean(pc.active) && isHighlighter && state.stroke?.tool === 'highlighter';
@@ -443,7 +506,7 @@ export function renderActiveLayer(
     if (!hasLiveHighlighterStroke) {
       ctx.save();
       ctx.fillStyle = pc.color;
-      ctx.globalAlpha = pc.opacity ?? (isHighlighter ? 0.35 : 1);
+      ctx.globalAlpha = pc.opacity ?? (isHighlighter ? 0.55 : 1);
       if (isHighlighter) {
         ctx.globalCompositeOperation = pc.isDarkBg ? 'screen' : 'multiply';
       }
@@ -642,28 +705,7 @@ function renderLiveStrokePreview(
       : s.points;
 
   if (s.tool === 'highlighter') {
-    ctx.save();
-    ctx.globalAlpha = s.opacity;
-    ctx.globalCompositeOperation = s.isDarkBg ? 'screen' : 'multiply';
-    ctx.strokeStyle = s.color;
-    ctx.lineWidth = s.size;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.beginPath();
-    ctx.moveTo(pts[0].x, pts[0].y);
-    if (pts.length === 1) {
-      ctx.lineTo(pts[0].x + 0.1, pts[0].y + 0.1);
-    } else {
-      for (let i = 1; i < pts.length - 1; i++) {
-        const midX = (pts[i].x + pts[i + 1].x) / 2;
-        const midY = (pts[i].y + pts[i + 1].y) / 2;
-        ctx.quadraticCurveTo(pts[i].x, pts[i].y, midX, midY);
-      }
-      const last = pts[pts.length - 1];
-      ctx.lineTo(last.x, last.y);
-    }
-    ctx.stroke();
-    ctx.restore();
+    renderHighlighterStroke(ctx, pts, s.size, s.color, s.opacity, s.isDarkBg, false, false);
   } else if (s.dashed) {
     drawDashedPolyline(ctx, pts, s.color, s.size, s.opacity);
   } else if (s.penStyle === 'fountain') {

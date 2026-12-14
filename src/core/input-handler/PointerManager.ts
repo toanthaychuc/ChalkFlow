@@ -153,6 +153,7 @@ export interface PointerControllerConfig {
   getPenSize: () => number;
   getHighlighterColor: () => string;
   getHighlighterSize: () => number;
+  getHighlighterOpacity?: () => number;
   getHighlighterStraighten: () => boolean;
   getDashedMode: () => boolean;
   getPressureEnabled: () => boolean;
@@ -5106,7 +5107,7 @@ export class PointerManager {
       e.pointerType === 'mouse'
         ? 0
         : strokeTool === 'highlighter'
-          ? 20
+          ? 36
           : this.config.getStabilizerLevel()
     );
     const first = stabilizer.filterPoint({
@@ -5133,7 +5134,7 @@ export class PointerManager {
       predictedPoints,
       color,
       size,
-      opacity: strokeTool === 'highlighter' ? 0.35 : 1,
+      opacity: strokeTool === 'highlighter' ? this.getHighlighterInkOpacity() : 1,
       dashed,
       pressureEnabled: strokeTool === 'pen' ? this.config.getPressureEnabled() : false,
       pressureSensitivity,
@@ -5285,7 +5286,7 @@ export class PointerManager {
       points: finalPoints,
       color: entry.color,
       size: entry.size,
-      opacity: entry.tool === 'highlighter' ? 0.35 : 1,
+      opacity: entry.tool === 'highlighter' ? entry.preview.opacity : 1,
       dashed: entry.dashed,
       pressureEnabled: entry.pressureEnabled,
       pressureSensitivity: entry.pressureSensitivity,
@@ -5344,7 +5345,7 @@ export class PointerManager {
         points: this.rawPoints,
         color,
         size,
-        opacity: tool === 'highlighter' ? 0.35 : 1,
+        opacity: tool === 'highlighter' ? this.getHighlighterInkOpacity() : 1,
         dashed: this.activeStrokeDashed,
         pressureEnabled,
         pressureSensitivity,
@@ -5943,6 +5944,10 @@ export class PointerManager {
     }
   }
 
+  private getHighlighterInkOpacity(): number {
+    return this.config.getHighlighterOpacity?.() ?? 0.55;
+  }
+
   private updateActiveStylusCursor(
     pointerType: string,
     worldPt: Point,
@@ -5952,10 +5957,6 @@ export class PointerManager {
   ): void {
     if (pointerType !== 'pen') return;
     const cursorStyle = this.config.getPenCursorStyle?.() ?? 'crosshair';
-    if (cursorStyle === 'none') {
-      this.engine.activeOverlay.penHoverCursor = null;
-      return;
-    }
     const curTool = toolOverride ?? this.config.getTool();
     if (curTool === 'eraser' && active) {
       this.engine.activeOverlay.penHoverCursor = null;
@@ -5976,7 +5977,7 @@ export class PointerManager {
           : (penStyle === 'fountain'
               ? this.config.getPenSize() + FOUNTAIN_NIB_WIDTH_BOOST
               : this.config.getPenSize()) * 0.5;
-    const opacity = curTool === 'highlighter' ? 0.35 : 1;
+    const opacity = curTool === 'highlighter' ? this.getHighlighterInkOpacity() : 1;
     const color =
       overrideColor ??
       (curTool === 'highlighter'

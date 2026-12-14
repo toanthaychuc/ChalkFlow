@@ -10,6 +10,7 @@ import {
 import {
   renderGeometryElement,
   renderStrokeElement,
+  sortElementsByRenderBand,
 } from '../../core/canvas-engine/ElementRenderer';
 import { bboxesIntersect } from '../../core/utils/bbox';
 import { renderCalloutFrameElement } from '../callout-frame/calloutFrameRenderer';
@@ -127,10 +128,11 @@ export async function renderBoardRegionToCanvas(params: {
     ctx.restore();
   }
 
-  // 3. Elements inside region
+  // 3. Elements inside region (underlay images -> highlighters -> foreground ink/math)
   const isDarkBg = printLightMode ? false : (BACKGROUND_PRESETS[background.preset]?.isDark ?? true);
+  const ordered = sortElementsByRenderBand(elements);
 
-  for (const el of elements) {
+  for (const el of ordered) {
     if (!bboxesIntersect(el.bbox, region)) continue;
 
     switch (el.type) {

@@ -2,10 +2,13 @@ import { describe, expect, it } from 'vitest';
 import {
   appendSmoothSample,
   buildCrispCenterlinePoints,
+  buildHighlighterCenterlinePoints,
   FOUNTAIN_NIB_WIDTH_BOOST,
   getFreehandPolygon,
   maybeStraightenHighlighter,
   renderFountainStroke,
+  renderHighlighterStroke,
+  sampleHighlighterCapsulePoints,
   shouldUseUniformVectorStroke,
   StrokeStabilizer,
   traceCrispCenterline,
@@ -322,5 +325,49 @@ describe('StrokeSmoother', () => {
     );
     expect(FOUNTAIN_NIB_WIDTH_BOOST).toBe(0.5);
     expect(drawnLineWidth).toBeCloseTo(4.0, 5);
+  });
+
+  it('decimates jittery highlighter points and renders capsule segments with uniform opacity', () => {
+    // Simulate dense 120Hz iPadOS jittery zigzag points
+    const noisyZigzag = [
+      { x: 100, y: 200, pressure: 0.5 },
+      { x: 100.6, y: 200.4, pressure: 0.5 },
+      { x: 100.3, y: 200.1, pressure: 0.5 },
+      { x: 112, y: 215, pressure: 0.5 },
+      { x: 124, y: 230, pressure: 0.5 },
+      { x: 136, y: 195, pressure: 0.5 },
+      { x: 150, y: 232, pressure: 0.5 },
+    ];
+    const cleaned = buildHighlighterCenterlinePoints(noisyZigzag, 24, true);
+    expect(cleaned.length).toBeLessThan(noisyZigzag.length);
+
+    const capsules = sampleHighlighterCapsulePoints(cleaned, 24, false);
+    expect(capsules.length).toBeGreaterThanOrEqual(4);
+
+    let drawnAlpha = 0;
+    let drawnComposite = '';
+    let strokeCalls = 0;
+    const mockCtx = {
+      save: () => {},
+      restore: () => {},
+      beginPath: () => {},
+      moveTo: () => {},
+      lineTo: () => {},
+      quadraticCurveTo: () => {},
+      stroke: () => {
+        strokeCalls += 1;
+      },
+      set globalAlpha(v: number) {
+        drawnAlpha = v;
+      },
+      set globalCompositeOperation(v: string) {
+        drawnComposite = v;
+      },
+    } as unknown as CanvasRenderingContext2D;
+
+    renderHighlighterStroke(mockCtx, noisyZigzag, 24, '#fde047', 0.35, false, false, true);
+    expect(drawnAlpha).toBeCloseTo(0.35, 5);
+    expect(drawnComposite).toBe('multiply');
+    expect(strokeCalls).toBe(1);
   });
 });

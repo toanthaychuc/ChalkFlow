@@ -15,28 +15,43 @@ import {
 } from '../../tools/image-processor/ImageFilterEngine';
 import type { Camera } from '../viewport/Camera';
 import {
+  hasActiveHighlighterOverlayContent,
   renderActiveLayer,
   type ActiveDirtyTracker,
   type ActiveOverlayState,
 } from './ActiveRenderer';
 import { renderBackgroundLayer } from './BackgroundRenderer';
 import {
+  getElementRenderBand,
   ImageBitmapCache,
   renderCommittedLayer,
   renderCommittedRegion,
   renderSingleCommittedElement,
 } from './ElementRenderer';
 
+export interface ExtraEngineLayers {
+  underlayCanvas?: HTMLCanvasElement | null;
+  committedHighlightCanvas?: HTMLCanvasElement | null;
+  activeHighlightCanvas?: HTMLCanvasElement | null;
+}
+
 export type AssetLoaderFn = (assetId: string) => Promise<Blob | null>;
 
 export class CanvasEngine {
   private bgCanvas: HTMLCanvasElement | null = null;
+  private underlayCanvas: HTMLCanvasElement | null = null;
+  private committedHighlightCanvas: HTMLCanvasElement | null = null;
+  private activeHighlightCanvas: HTMLCanvasElement | null = null;
   private committedCanvas: HTMLCanvasElement | null = null;
   private activeCanvas: HTMLCanvasElement | null = null;
 
   private bgCtx: CanvasRenderingContext2D | null = null;
+  private underlayCtx: CanvasRenderingContext2D | null = null;
+  private committedHighlightCtx: CanvasRenderingContext2D | null = null;
+  private activeHighlightCtx: CanvasRenderingContext2D | null = null;
   private committedCtx: CanvasRenderingContext2D | null = null;
   private activeCtx: CanvasRenderingContext2D | null = null;
+  private activeHighlightHadContent = false;
 
   private bgDirty = true;
   private committedDirty = true;
@@ -139,16 +154,28 @@ export class CanvasEngine {
   public mount(
     bgCanvas: HTMLCanvasElement,
     committedCanvas: HTMLCanvasElement,
-    activeCanvas: HTMLCanvasElement
+    activeCanvas: HTMLCanvasElement,
+    extraLayers?: ExtraEngineLayers
   ): void {
     this.bgCanvas = bgCanvas;
+    this.underlayCanvas = extraLayers?.underlayCanvas ?? null;
+    this.committedHighlightCanvas = extraLayers?.committedHighlightCanvas ?? null;
+    this.activeHighlightCanvas = extraLayers?.activeHighlightCanvas ?? null;
     this.committedCanvas = committedCanvas;
     this.activeCanvas = activeCanvas;
 
     this.bgCtx = bgCanvas.getContext('2d', { alpha: false });
+    this.underlayCtx = this.underlayCanvas ? this.underlayCanvas.getContext('2d') : null;
+    this.committedHighlightCtx = this.committedHighlightCanvas
+      ? this.committedHighlightCanvas.getContext('2d')
+      : null;
+    this.activeHighlightCtx = this.activeHighlightCanvas
+      ? this.activeHighlightCanvas.getContext('2d')
+      : null;
     this.committedCtx = committedCanvas.getContext('2d');
     this.activeCtx =
       activeCanvas.getContext('2d', { desynchronized: true }) ?? activeCanvas.getContext('2d');
+    this.activeHighlightHadContent = false;
 
     this.resize(this.camera.viewportWidth, this.camera.viewportHeight);
     this.invalidateAll();
@@ -165,11 +192,18 @@ export class CanvasEngine {
     }
     this.imageCache.clear();
     this.bgCanvas = null;
+    this.underlayCanvas = null;
+    this.committedHighlightCanvas = null;
+    this.activeHighlightCanvas = null;
     this.committedCanvas = null;
     this.activeCanvas = null;
     this.bgCtx = null;
+    this.underlayCtx = null;
+    this.committedHighlightCtx = null;
+    this.activeHighlightCtx = null;
     this.committedCtx = null;
     this.activeCtx = null;
+    this.activeHighlightHadContent = false;
   }
 
   public resize(
@@ -197,13 +231,21 @@ export class CanvasEngine {
     this.dprX = pixelW / safeW;
     this.dprY = pixelH / safeH;
 
-    for (const c of [this.bgCanvas, this.committedCanvas, this.activeCanvas]) {
+    for (const c of [
+      this.bgCanvas,
+      this.underlayCanvas,
+      this.committedHighlightCanvas,
+      this.activeHighlightCanvas,
+      this.committedCanvas,
+      this.activeCanvas,
+    ]) {
       if (!c) continue;
       if (c.width !== pixelW) c.width = pixelW;
       if (c.height !== pixelH) c.height = pixelH;
     }
     this.activeDirtyTracker.prevRect = null;
     this.activeDirtyTracker.prevStrokeOnly = false;
+    this.activeHighlightHadContent = false;
     this.invalidateAll();
   }
 
@@ -223,6 +265,35 @@ export class CanvasEngine {
   ): void {
     this.elements = elements;
     if (!this.committedDirty && this.committedCtx && dirtyWorldBox) {
+      const hasLayeredCommitted = Boolean(this.underlayCtx && this.committedHighlightCtx);
+      if (hasLayeredCommitted) {
+        renderCommittedRegion(
+          this.underlayCtx!,
+          this.camera,
+          this.elements,
+          this.background,
+          this.imageCache,
+          this.handleRequestAsset,
+          dirtyWorldBox,
+          this.dprX,
+          this.dprY,
+          this.handleRequestPdfElement,
+          'underlay'
+        );
+        renderCommittedRegion(
+          this.committedHighlightCtx!,
+          this.camera,
+          this.elements,
+          this.background,
+          this.imageCache,
+          this.handleRequestAsset,
+          dirtyWorldBox,
+          this.dprX,
+          this.dprY,
+          this.handleRequestPdfElement,
+          'highlighter'
+        );
+      }
       renderCommittedRegion(
         this.committedCtx,
         this.camera,
@@ -233,7 +304,8 @@ export class CanvasEngine {
         dirtyWorldBox,
         this.dprX,
         this.dprY,
-        this.handleRequestPdfElement
+        this.handleRequestPdfElement,
+        hasLayeredCommitted ? 'foreground' : 'all'
       );
       if (flushOverlayList) {
         this.onFlushElements?.(this.elements);
@@ -251,8 +323,16 @@ export class CanvasEngine {
     const next = [...this.elements, el];
     this.elements = next;
     if (!this.committedDirty && this.committedCtx) {
+      const hasLayeredCommitted = Boolean(this.underlayCtx && this.committedHighlightCtx);
+      const band = getElementRenderBand(el);
+      const targetCtx =
+        hasLayeredCommitted && band === 'underlay'
+          ? this.underlayCtx!
+          : hasLayeredCommitted && band === 'highlighter'
+            ? this.committedHighlightCtx!
+            : this.committedCtx;
       renderSingleCommittedElement(
-        this.committedCtx,
+        targetCtx,
         this.camera,
         el,
         this.background,
@@ -298,6 +378,24 @@ export class CanvasEngine {
    * Flushes the active overlay canvas synchronously inside high-frequency input handlers
    * when background and committed layers are already clean, eliminating the extra rAF frame lag.
    */
+  private flushActiveHighlightCanvas(): void {
+    if (!this.activeHighlightCtx) return;
+    const hasHl = hasActiveHighlighterOverlayContent(this.activeOverlay);
+    if (!hasHl && !this.activeHighlightHadContent) return;
+    renderActiveLayer(
+      this.activeHighlightCtx,
+      this.camera,
+      this.activeOverlay,
+      this.dprX,
+      this.dprY,
+      this.background.showA4Guides,
+      undefined,
+      true,
+      'highlighter-only'
+    );
+    this.activeHighlightHadContent = hasHl;
+  }
+
   public invalidateActiveImmediate(): void {
     this.activeDirty = true;
     const cam = this.camera;
@@ -308,6 +406,7 @@ export class CanvasEngine {
       cam.viewportWidth !== this.lastFlushedCam.w ||
       cam.viewportHeight !== this.lastFlushedCam.h;
     if (this.activeCtx && !this.bgDirty && !this.committedDirty && !cameraChanged) {
+      this.flushActiveHighlightCanvas();
       renderActiveLayer(
         this.activeCtx,
         cam,
@@ -316,7 +415,8 @@ export class CanvasEngine {
         this.dprY,
         this.background.showA4Guides,
         this.activeDirtyTracker,
-        false
+        false,
+        this.activeHighlightCtx ? 'non-highlighter' : 'all'
       );
       this.activeDirty = false;
       return;
@@ -371,6 +471,33 @@ export class CanvasEngine {
     }
 
     if (this.committedDirty && this.committedCtx) {
+      const hasLayeredCommitted = Boolean(this.underlayCtx && this.committedHighlightCtx);
+      if (hasLayeredCommitted) {
+        renderCommittedLayer(
+          this.underlayCtx!,
+          this.camera,
+          this.elements,
+          this.background,
+          this.imageCache,
+          this.handleRequestAsset,
+          this.dprX,
+          this.dprY,
+          this.handleRequestPdfElement,
+          'underlay'
+        );
+        renderCommittedLayer(
+          this.committedHighlightCtx!,
+          this.camera,
+          this.elements,
+          this.background,
+          this.imageCache,
+          this.handleRequestAsset,
+          this.dprX,
+          this.dprY,
+          this.handleRequestPdfElement,
+          'highlighter'
+        );
+      }
       renderCommittedLayer(
         this.committedCtx,
         this.camera,
@@ -380,13 +507,15 @@ export class CanvasEngine {
         this.handleRequestAsset,
         this.dprX,
         this.dprY,
-        this.handleRequestPdfElement
+        this.handleRequestPdfElement,
+        hasLayeredCommitted ? 'foreground' : 'all'
       );
       this.committedDirty = false;
       this.onFlushElements?.(this.elements);
     }
 
     if (this.activeDirty && this.activeCtx) {
+      this.flushActiveHighlightCanvas();
       renderActiveLayer(
         this.activeCtx,
         this.camera,
@@ -395,7 +524,8 @@ export class CanvasEngine {
         this.dprY,
         this.background.showA4Guides,
         this.activeDirtyTracker,
-        cameraChanged
+        cameraChanged,
+        this.activeHighlightCtx ? 'non-highlighter' : 'all'
       );
       this.activeDirty = false;
     }

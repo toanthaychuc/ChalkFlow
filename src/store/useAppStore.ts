@@ -257,6 +257,7 @@ export interface AppUIState {
   stabilizerLevel: number;
   highlighterStraighten: boolean;
   highlighterSize: number;
+  highlighterOpacity: number;
   highlighterColor: string;
   highlighterSlots: HighlighterColorSlot[];
   penSlots: PenSlot[];
@@ -391,7 +392,9 @@ export interface AppUIState {
   setStabilizerLevel: (level: number) => void;
   setHighlighterStraighten: (enabled: boolean) => void;
   setHighlighterSize: (size: number) => void;
+  setHighlighterOpacity: (opacity: number) => void;
   setHighlighterColor: (color: string) => void;
+  resetHighlighterColors: () => void;
   setHighlighterSlots: (slots: HighlighterColorSlot[]) => void;
   addHighlighterColor: (color: string, label?: string) => HighlighterColorSlot;
   removeHighlighterColor: (slotId: number) => void;
@@ -524,6 +527,7 @@ export const useAppStore = create<AppUIState>((set, get) => ({
   stabilizerLevel: 15,
   highlighterStraighten: true,
   highlighterSize: 24,
+  highlighterOpacity: 0.55,
   highlighterColor: '#fde047',
   highlighterSlots: DEFAULT_HIGHLIGHTER_SLOTS,
   penSlots: DEFAULT_PEN_SLOTS,
@@ -741,10 +745,16 @@ export const useAppStore = create<AppUIState>((set, get) => ({
       targetFps: savedFps,
       highlighterStraighten: settings.highlighterStraighten,
       highlighterSize: settings.highlighterSize,
+      highlighterOpacity:
+        typeof settings.highlighterOpacity === 'number'
+          ? Math.max(0.25, Math.min(0.85, settings.highlighterOpacity))
+          : 0.55,
       highlighterColor: settings.highlighterColor,
       highlighterSlots:
         settings.highlighterColors && settings.highlighterColors.length > 0
-          ? settings.highlighterColors
+          ? settings.highlighterColors.length > 20
+            ? DEFAULT_HIGHLIGHTER_SLOTS
+            : settings.highlighterColors
           : s.highlighterSlots,
       eraserRadius: settings.eraserRadius,
       penSlots: savedSlots,
@@ -765,7 +775,14 @@ export const useAppStore = create<AppUIState>((set, get) => ({
   setStabilizerLevel: (stabilizerLevel) => set({ stabilizerLevel }),
   setHighlighterStraighten: (highlighterStraighten) => set({ highlighterStraighten }),
   setHighlighterSize: (highlighterSize) => set({ highlighterSize }),
+  setHighlighterOpacity: (highlighterOpacity) =>
+    set({ highlighterOpacity: Math.max(0.25, Math.min(0.85, highlighterOpacity)) }),
   setHighlighterColor: (highlighterColor) => set({ highlighterColor }),
+  resetHighlighterColors: () =>
+    set({
+      highlighterSlots: DEFAULT_HIGHLIGHTER_SLOTS,
+      highlighterColor: DEFAULT_HIGHLIGHTER_SLOTS[0].color,
+    }),
   setHighlighterSlots: (highlighterSlots) => set({ highlighterSlots }),
   addHighlighterColor: (color, label): HighlighterColorSlot => {
     const normalized = color.trim();

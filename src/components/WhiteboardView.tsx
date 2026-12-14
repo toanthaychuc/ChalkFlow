@@ -149,6 +149,7 @@ function buildSettingsSnapshotFromStore(): AppSettingsRecord {
     targetFps: s.targetFps,
     highlighterStraighten: s.highlighterStraighten,
     highlighterSize: s.highlighterSize,
+    highlighterOpacity: s.highlighterOpacity,
     highlighterColor: s.highlighterColor,
     highlighterColors: s.highlighterSlots,
     eraserRadius: s.eraserRadius,
@@ -180,6 +181,9 @@ function lockImportedFullPdfPages(elements: BoardElement[]): BoardElement[] {
 export const WhiteboardView: React.FC = () => {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const bgCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const underlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const committedHighlightCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const activeHighlightCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const committedCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const activeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const latexTransformRef = useRef<HTMLDivElement | null>(null);
@@ -621,6 +625,9 @@ export const WhiteboardView: React.FC = () => {
 
       const host = hostRef.current;
       const bg = bgCanvasRef.current;
+      const underlay = underlayCanvasRef.current;
+      const commHl = committedHighlightCanvasRef.current;
+      const actHl = activeHighlightCanvasRef.current;
       const comm = committedCanvasRef.current;
       const act = activeCanvasRef.current;
       if (!host || !bg || !comm || !act) return;
@@ -681,7 +688,11 @@ export const WhiteboardView: React.FC = () => {
 
       engine.setElements(initialElements);
       syncLatexOverlayList(initialElements);
-      engine.mount(bg, comm, act);
+      engine.mount(bg, comm, act, {
+        underlayCanvas: underlay,
+        committedHighlightCanvas: commHl,
+        activeHighlightCanvas: actHl,
+      });
       engineRef.current = engine;
 
       const keyboard = new KeyboardManager(
@@ -956,6 +967,7 @@ export const WhiteboardView: React.FC = () => {
         },
         getHighlighterColor: () => useAppStore.getState().highlighterColor,
         getHighlighterSize: () => useAppStore.getState().highlighterSize,
+        getHighlighterOpacity: () => useAppStore.getState().highlighterOpacity,
         getHighlighterStraighten: () => useAppStore.getState().highlighterStraighten,
         getDashedMode: () => useAppStore.getState().dashedMode,
         getPressureEnabled: () => useAppStore.getState().pressureEnabled,
@@ -1467,6 +1479,7 @@ export const WhiteboardView: React.FC = () => {
     store.targetFps,
     store.highlighterStraighten,
     store.highlighterSize,
+    store.highlighterOpacity,
     store.highlighterColor,
     store.highlighterSlots,
     store.eraserRadius,
@@ -2030,7 +2043,38 @@ export const WhiteboardView: React.FC = () => {
           thumb.height = 360;
           const tctx = thumb.getContext('2d');
           if (tctx) {
+            const isDarkThumbBg =
+              BACKGROUND_PRESETS[useAppStore.getState().background.preset]?.isDark ?? true;
             tctx.drawImage(bgCanvasRef.current, sx, sy, sw, sh, 0, 0, thumb.width, thumb.height);
+            if (underlayCanvasRef.current) {
+              tctx.drawImage(
+                underlayCanvasRef.current,
+                sx,
+                sy,
+                sw,
+                sh,
+                0,
+                0,
+                thumb.width,
+                thumb.height
+              );
+            }
+            if (committedHighlightCanvasRef.current) {
+              tctx.save();
+              tctx.globalCompositeOperation = isDarkThumbBg ? 'screen' : 'multiply';
+              tctx.drawImage(
+                committedHighlightCanvasRef.current,
+                sx,
+                sy,
+                sw,
+                sh,
+                0,
+                0,
+                thumb.width,
+                thumb.height
+              );
+              tctx.restore();
+            }
             tctx.drawImage(
               committedCanvasRef.current,
               sx,
@@ -2402,6 +2446,11 @@ export const WhiteboardView: React.FC = () => {
     ? ({ '--cf-write-cursor': resolvePenCursorCss(store.penCursorStyle) } as React.CSSProperties)
     : undefined;
 
+  const isDarkCanvasBg = BACKGROUND_PRESETS[store.background.preset]?.isDark ?? true;
+  const highlightCanvasBlendStyle: React.CSSProperties = {
+    mixBlendMode: isDarkCanvasBg ? 'screen' : 'multiply',
+  };
+
   return (
     <div
       className="flex h-full w-full flex-col overflow-hidden"
@@ -2444,7 +2493,7 @@ export const WhiteboardView: React.FC = () => {
         {/* Interactive Canvas Host: contains ONLY the canvas stack so UI chrome never triggers canvas pointer capture */}
         <div
           ref={hostRef}
-          style={customWriteCursorStyle}
+          style={{ ...customWriteCursorStyle, isolation: 'isolate' }}
           className={`chalkflow-canvas-host absolute inset-0 h-full w-full overflow-hidden ${cursorClass}`}
           onDragOver={(e) => {
             if (e.dataTransfer.types.includes('application/x-chalkflow-snippet')) {
@@ -2467,6 +2516,20 @@ export const WhiteboardView: React.FC = () => {
         >
           <canvas
             ref={bgCanvasRef}
+            className="pointer-events-none absolute inset-0 h-full w-full"
+          />
+          <canvas
+            ref={underlayCanvasRef}
+            className="pointer-events-none absolute inset-0 h-full w-full"
+          />
+          <canvas
+            ref={committedHighlightCanvasRef}
+            style={highlightCanvasBlendStyle}
+            className="pointer-events-none absolute inset-0 h-full w-full"
+          />
+          <canvas
+            ref={activeHighlightCanvasRef}
+            style={highlightCanvasBlendStyle}
             className="pointer-events-none absolute inset-0 h-full w-full"
           />
           <canvas

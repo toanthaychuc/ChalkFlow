@@ -123,6 +123,7 @@ export interface AppSettingsRecord {
   targetFps?: TargetFps;
   highlighterStraighten: boolean;
   highlighterSize: number;
+  highlighterOpacity?: number;
   highlighterColor: string;
   highlighterColors?: HighlighterColorSlot[];
   eraserRadius: number;

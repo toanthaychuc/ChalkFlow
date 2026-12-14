@@ -36,9 +36,11 @@ export const PenSettingsPopover: React.FC = () => {
     highlighterColor,
     setHighlighterColor,
     highlighterSlots,
-    addHighlighterColor,
+    resetHighlighterColors,
     highlighterSize,
     setHighlighterSize,
+    highlighterOpacity,
+    setHighlighterOpacity,
     highlighterStraighten,
     setHighlighterStraighten,
     eraserMode,
@@ -106,15 +108,27 @@ export const PenSettingsPopover: React.FC = () => {
         </div>
       ) : activeTool === 'highlighter' ? (
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="text-sm font-semibold">Bút Dạ quang</span>
-            <input
-              type="color"
-              value={highlighterColor}
-              onChange={(e) => addHighlighterColor(e.target.value)}
-              className="h-7 w-9 cursor-pointer rounded border-0 bg-transparent"
-              title="Chọn màu dạ quang tùy ý"
-            />
+            <div className="flex items-center gap-2">
+              {highlighterSlots.length > 5 && (
+                <button
+                  type="button"
+                  onClick={resetHighlighterColors}
+                  className="rounded-lg border border-current/15 px-2 py-1 text-[11px] font-medium opacity-75 transition hover:bg-current/10 hover:opacity-100"
+                  title="Khôi phục 5 màu dạ quang mặc định"
+                >
+                  Mặc định
+                </button>
+              )}
+              <input
+                type="color"
+                value={highlighterColor}
+                onChange={(e) => setHighlighterColor(e.target.value)}
+                className="h-7 w-9 cursor-pointer rounded border-0 bg-transparent"
+                title="Chọn màu dạ quang tùy ý"
+              />
+            </div>
           </div>
           <div className="flex flex-wrap gap-2">
             {highlighterSlots.map((slot) => (
@@ -143,6 +157,20 @@ export const PenSettingsPopover: React.FC = () => {
               max={48}
               value={highlighterSize}
               onChange={(e) => setHighlighterSize(Number(e.target.value))}
+              className="w-full accent-amber-400"
+            />
+          </div>
+          <div>
+            <div className="mb-1 flex justify-between text-xs opacity-80">
+              <span>Độ đậm mực dạ quang</span>
+              <span>{Math.round(highlighterOpacity * 100)}%</span>
+            </div>
+            <input
+              type="range"
+              min={25}
+              max={85}
+              value={Math.round(highlighterOpacity * 100)}
+              onChange={(e) => setHighlighterOpacity(Number(e.target.value) / 100)}
               className="w-full accent-amber-400"
             />
           </div>
