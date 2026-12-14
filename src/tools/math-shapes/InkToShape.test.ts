@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { StrokePoint } from '../../types/scene';
-import { recognizeInkToShape, snapPointToSpecialAngles } from './InkToShape';
+import {
+  recognizeInkToShape,
+  snapLineToCardinal45,
+  snapPointToSpecialAngles,
+} from './InkToShape';
 
 function interpolateLine(a: { x: number; y: number }, b: { x: number; y: number }, steps = 15): StrokePoint[] {
   const pts: StrokePoint[] = [];
@@ -80,5 +84,34 @@ describe('InkToShape', () => {
   it('snaps Shift straight line to 45 degrees', () => {
     const snapped = snapPointToSpecialAngles({ x: 0, y: 0 }, { x: 100, y: 95 });
     expect(snapped.x).toBeCloseTo(snapped.y, 1);
+  });
+
+  it('snaps straight lines to horizontal, vertical, and 45-degree diagonals via snapLineToCardinal45', () => {
+    const anchor = { x: 200, y: 300 };
+
+    const rightHoriz = snapLineToCardinal45(anchor, { x: 350, y: 305 });
+    expect(rightHoriz.snappedAngleDeg).toBe(0);
+    expect(rightHoriz.point.y).toBe(300);
+
+    const farHoriz = snapLineToCardinal45(anchor, { x: 500, y: 316 });
+    expect(farHoriz.snappedAngleDeg).toBeNull();
+    expect(farHoriz.point).toEqual({ x: 500, y: 316 });
+
+    const leftHoriz = snapLineToCardinal45(anchor, { x: 80, y: 296 });
+    expect(leftHoriz.snappedAngleDeg).toBe(0);
+    expect(leftHoriz.point.y).toBe(300);
+    expect(leftHoriz.point.x).toBeLessThan(anchor.x);
+
+    const verticalDown = snapLineToCardinal45(anchor, { x: 205, y: 450 });
+    expect(verticalDown.snappedAngleDeg).toBe(90);
+    expect(verticalDown.point.x).toBe(200);
+
+    const diag45 = snapLineToCardinal45(anchor, { x: 310, y: 194 });
+    expect(diag45.snappedAngleDeg).toBe(135);
+    expect(diag45.point.x - anchor.x).toBeCloseTo(-(diag45.point.y - anchor.y), 4);
+
+    const freeAngle = snapLineToCardinal45(anchor, { x: 340, y: 360 });
+    expect(freeAngle.snappedAngleDeg).toBeNull();
+    expect(freeAngle.point).toEqual({ x: 340, y: 360 });
   });
 });

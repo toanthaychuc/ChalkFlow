@@ -7,6 +7,79 @@ export interface InkToShapeResult {
   element?: GeometryElement;
 }
 
+export interface CardinalAngleSnapResult {
+  point: Point;
+  snappedAngleDeg: number | null;
+}
+
+const CARDINAL_45_TARGETS = [0, 45, 90, 135, 180, -45, -90, -135, -180] as const;
+
+/**
+ * Snaps an endpoint relative to anchor when its direction is close to
+ * horizontal (0/180), vertical (+/-90), or 45-degree diagonals (+/-45, +/-135).
+ */
+export function snapLineToCardinal45(
+  anchor: Point,
+  cursor: Point,
+  thresholdDeg = 3,
+  maxPerpDist = 12
+): CardinalAngleSnapResult {
+  const dx = cursor.x - anchor.x;
+  const dy = cursor.y - anchor.y;
+  const len = Math.hypot(dx, dy);
+  if (len < 8) {
+    return { point: cursor, snappedAngleDeg: null };
+  }
+
+  const angleDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
+  let bestTarget: number | null = null;
+  let bestDiff = thresholdDeg;
+
+  for (const target of CARDINAL_45_TARGETS) {
+    const diff = Math.abs(angleDeg - target);
+    if (diff <= bestDiff) {
+      bestDiff = diff;
+      bestTarget = target;
+    }
+  }
+
+  if (bestTarget === null) {
+    return { point: cursor, snappedAngleDeg: null };
+  }
+
+  const ux =
+    bestTarget === 0
+      ? 1
+      : bestTarget === 180 || bestTarget === -180
+        ? -1
+        : bestTarget === 90 || bestTarget === -90
+          ? 0
+          : Math.cos((bestTarget * Math.PI) / 180);
+  const uy =
+    bestTarget === 90
+      ? 1
+      : bestTarget === -90
+        ? -1
+        : bestTarget === 0 || bestTarget === 180 || bestTarget === -180
+          ? 0
+          : Math.sin((bestTarget * Math.PI) / 180);
+
+  const projLen = Math.max(8, dx * ux + dy * uy);
+  const perpDist = Math.abs(-uy * dx + ux * dy);
+  if (perpDist > maxPerpDist) {
+    return { point: cursor, snappedAngleDeg: null };
+  }
+  const normalizedDeg = ((bestTarget % 180) + 180) % 180;
+
+  return {
+    point: {
+      x: anchor.x + ux * projLen,
+      y: anchor.y + uy * projLen,
+    },
+    snappedAngleDeg: normalizedDeg,
+  };
+}
+
 /**
  * Recognizes geometric primitives from a single freehand stroke held stationary at the end:
  * - Line segment (optionally with arrowhead)
@@ -62,7 +135,7 @@ export function recognizeInkToShape(
     // Check straight line deviation
     const maxDev = maxLineDeviation(pts, start, end);
     if (chordDist >= 25 && maxDev <= Math.max(14, chordDist * 0.085)) {
-      const snappedEnd = snapAngleIfClose(start, end, 4);
+      const snappedEnd = snapLineToCardinal45(start, end, 3, 12).point;
       const geo = makePolylineElement(start, snappedEnd, color, strokeWidth, dashed, false, zIndex);
       return { recognized: true, shapeName: 'Đoạn thẳng', element: geo };
     }
@@ -297,7 +370,7 @@ function detectArrowStroke(pts: Point[]): { start: Point; tip: Point } | null {
     endDistFromTip > 8 &&
     (endBacktracks || endOffShaft)
   ) {
-    return { start, tip: snapAngleIfClose(start, tip, 4) };
+    return { start, tip: snapLineToCardinal45(start, tip, 3, 12).point };
   }
   return null;
 }

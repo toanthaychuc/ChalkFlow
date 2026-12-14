@@ -74,6 +74,7 @@ import {
 import { LaserEngine } from '../../tools/laser-pointer/LaserEngine';
 import {
   recognizeInkToShape,
+  snapLineToCardinal45,
   snapPointToSpecialAngles,
 } from '../../tools/math-shapes/InkToShape';
 import { ungroupGeometryElement } from '../../tools/math-shapes/MathStamps';
@@ -3855,10 +3856,12 @@ export class PointerManager {
         geo.arcs[0].ry = r > 0 ? r : ry;
         geo.bbox = recomputeElementBBox(geo);
       } else if (this.adjustedVertexId) {
-        const snap = this.applySmartSnap(worldPt);
-        this.engine.activeOverlay.snapIndicator = snap.snapped;
+        const resolved = this.resolveInkAdjustVertexTarget(geo, this.adjustedVertexId, worldPt);
+        this.engine.activeOverlay.snapIndicator = resolved.snapIndicator;
         geo.vertices = geo.vertices.map((v) =>
-          v.id === this.adjustedVertexId ? { ...v, x: snap.point.x, y: snap.point.y } : v
+          v.id === this.adjustedVertexId
+            ? { ...v, x: resolved.point.x, y: resolved.point.y }
+            : v
         );
         geo.bbox = recomputeElementBBox(geo);
       }
@@ -4971,6 +4974,37 @@ export class PointerManager {
     }
   }
 
+  private resolveInkAdjustVertexTarget(
+    geo: GeometryElement,
+    vertexId: string,
+    cursorPt: Point
+  ): { point: Point; snapIndicator: SnapTarget | null } {
+    const snap = this.applySmartSnap(cursorPt);
+    if (snap.snapped) {
+      return { point: this.clampA4(snap.point), snapIndicator: snap.snapped };
+    }
+
+    if (geo.kind === 'polyline' && geo.vertices.length === 2) {
+      const anchor = geo.vertices.find((v) => v.id !== vertexId);
+      if (anchor) {
+        const angleSnap = snapLineToCardinal45(
+          anchor,
+          cursorPt,
+          3,
+          12 / this.engine.camera.zoom
+        );
+        if (angleSnap.snappedAngleDeg !== null) {
+          return {
+            point: this.clampA4(angleSnap.point),
+            snapIndicator: null,
+          };
+        }
+      }
+    }
+
+    return { point: this.clampA4(cursorPt), snapIndicator: null };
+  }
+
   private triggerInkToShape(): void {
     if (this.activePenStrokes.size !== 1) return;
     const only = Array.from(this.activePenStrokes.values())[0];
@@ -5010,6 +5044,17 @@ export class PointerManager {
       }
     }
     this.adjustedVertexId = nearestId;
+    if (nearestId && geo.kind === 'polyline' && geo.vertices.length === 2) {
+      const nearestVertex = geo.vertices.find((v) => v.id === nearestId);
+      if (nearestVertex) {
+        const resolved = this.resolveInkAdjustVertexTarget(geo, nearestId, nearestVertex);
+        geo.vertices = geo.vertices.map((v) =>
+          v.id === nearestId ? { ...v, x: resolved.point.x, y: resolved.point.y } : v
+        );
+        geo.bbox = recomputeElementBBox(geo);
+        this.engine.activeOverlay.snapIndicator = resolved.snapIndicator;
+      }
+    }
     this.activePenStrokes.delete(only.pointerId);
     this.syncActiveStrokesOverlay();
     this.activePointerId = only.pointerId;

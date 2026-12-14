@@ -177,6 +177,7 @@ describe('PointerManager simultaneous multi-pen writing', () => {
     const history = new HistoryManager();
     let stabilizerLevel = 0;
     let multiPen = multiPenMode;
+    let inkToShapeEnabled = false;
     let activeTool: 'pen' | 'highlighter' | 'eraser' | 'lasso' | 'shape' | 'construct' = 'pen';
     let penColor = '#0f172a';
     let penSize = 3.5;
@@ -212,7 +213,7 @@ describe('PointerManager simultaneous multi-pen writing', () => {
       getMultiPenMode: () => multiPen,
       getPenCursorStyle: () => penCursorStyle,
       getSnapEnabled: () => false,
-      getInkToShapeEnabled: () => false,
+      getInkToShapeEnabled: () => inkToShapeEnabled,
       getShapeShowVertexDots: () => true,
       getShapeGridSnap: () => true,
       getShapeAutoLabelPoints: () => true,
@@ -327,6 +328,9 @@ describe('PointerManager simultaneous multi-pen writing', () => {
       },
       setTool: (t: 'pen' | 'highlighter' | 'eraser' | 'lasso' | 'shape' | 'construct') => {
         activeTool = t;
+      },
+      setInkToShapeEnabled: (enabled: boolean) => {
+        inkToShapeEnabled = enabled;
       },
       setPenColor: (c: string) => {
         penColor = c;
@@ -2256,5 +2260,86 @@ describe('PointerManager simultaneous multi-pen writing', () => {
     expect(afterPan.y).toBeGreaterThan(beforePan.y);
 
     detach();
+  });
+
+  it('hold-to-straight-line dynamically snaps left/right, up/down, and 45-degree diagonals during ink-adjust', () => {
+    if (typeof window === 'undefined') {
+      vi.stubGlobal('window', {
+        setTimeout: (fn: (...a: unknown[]) => void, ms?: number, ...rest: unknown[]) =>
+          globalThis.setTimeout(fn, ms, ...rest),
+        clearTimeout: (id?: number) => globalThis.clearTimeout(id),
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      });
+    }
+    vi.useFakeTimers();
+    try {
+      const { engine, pm, dispatch, setTool, setInkToShapeEnabled, detach } = createHarness(false);
+      setTool('pen');
+      setInkToShapeEnabled(true);
+
+      // Draw a short horizontal-ish pen stroke from (150, 300) to (320, 306)
+      const pStart = engine.camera.worldToScreen(150, 300);
+      dispatch('pointerdown', 10, pStart.x, pStart.y, 'pen');
+      for (let i = 1; i <= 10; i++) {
+        const pt = engine.camera.worldToScreen(150 + i * 17, 300 + i * 0.6);
+        dispatch('pointermove', 10, pt.x, pt.y, 'pen');
+      }
+
+      expect(pm.getActivePenStrokeCount()).toBe(1);
+      expect(engine.activeOverlay.stroke?.points.length).toBeGreaterThanOrEqual(4);
+      // Hold still for 450ms -> snaps to straight line in ink-adjust mode
+      vi.advanceTimersByTime(500);
+      expect(engine.activeOverlay.previewGeometry?.kind).toBe('polyline');
+
+      // Sweep close to horizontal (right, <= 3 deg & <= 12px) -> snaps to exact horizontal (y = 300)
+      const rightPt = engine.camera.worldToScreen(380, 307);
+      dispatch('pointermove', 10, rightPt.x, rightPt.y, 'pen');
+      let geo = engine.activeOverlay.previewGeometry as GeometryElement;
+      expect(geo.vertices[1].y).toBe(300);
+      expect(engine.activeOverlay.snapIndicator).toBeNull();
+
+      // Still slightly outside gentle magnet range (20px away) -> stays free
+      const softOutPt = engine.camera.worldToScreen(380, 320);
+      dispatch('pointermove', 10, softOutPt.x, softOutPt.y, 'pen');
+      geo = engine.activeOverlay.previewGeometry as GeometryElement;
+      expect(geo.vertices[1].y).toBeCloseTo(320, 4);
+
+      // Sweep left across anchor -> snaps horizontal left (y = 300, x < 150)
+      const leftPt = engine.camera.worldToScreen(50, 296);
+      dispatch('pointermove', 10, leftPt.x, leftPt.y, 'pen');
+      geo = engine.activeOverlay.previewGeometry as GeometryElement;
+      expect(geo.vertices[1].y).toBe(300);
+      expect(geo.vertices[1].x).toBeLessThan(150);
+      expect(engine.activeOverlay.snapIndicator).toBeNull();
+
+      // Sweep down vertically -> snaps to exact vertical (x = 150)
+      const downPt = engine.camera.worldToScreen(155, 500);
+      dispatch('pointermove', 10, downPt.x, downPt.y, 'pen');
+      geo = engine.activeOverlay.previewGeometry as GeometryElement;
+      expect(geo.vertices[1].x).toBe(150);
+      expect(engine.activeOverlay.snapIndicator).toBeNull();
+
+      // Sweep diagonally close to 45 deg -> snaps to 45 deg diagonal
+      const diagPt = engine.camera.worldToScreen(310, 454);
+      dispatch('pointermove', 10, diagPt.x, diagPt.y, 'pen');
+      geo = engine.activeOverlay.previewGeometry as GeometryElement;
+      expect(geo.vertices[1].x - 150).toBeCloseTo(geo.vertices[1].y - 300, 4);
+      expect(engine.activeOverlay.snapIndicator).toBeNull();
+
+      // Sweep to non-cardinal angle (~22 deg) -> releases snap
+      const freePt = engine.camera.worldToScreen(350, 380);
+      dispatch('pointermove', 10, freePt.x, freePt.y, 'pen');
+      geo = engine.activeOverlay.previewGeometry as GeometryElement;
+      expect(geo.vertices[1].x).toBeCloseTo(350, 4);
+      expect(geo.vertices[1].y).toBeCloseTo(380, 4);
+      expect(engine.activeOverlay.snapIndicator).toBeNull();
+
+      dispatch('pointerup', 10, freePt.x, freePt.y, 'pen');
+      expect(engine.elements.some((el) => el.type === 'geometry')).toBe(true);
+      detach();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
